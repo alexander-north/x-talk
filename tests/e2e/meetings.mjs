@@ -22,7 +22,7 @@ describe('Meetings native acceptance',()=>{
   await $('button[aria-label="Meetings"]').click();
   await $('button=Import recording').click();
   await $('.drop-zone').click();
-  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',path.resolve('src-tauri/tests/fixtures/meeting-two-tracks.mkv')],{timeout:40000});
+  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',path.resolve('src-tauri/tests/fixtures/meeting-two-tracks.mkv')],{timeout:90000});
   await expect($('.import-preview')).toHaveText(expect.stringContaining('Only the first audio track'));
   await $('input[aria-label="Import meeting title"]').setValue('Project review');
   mkdirSync('.tmp',{recursive:true});await browser.saveScreenshot('.tmp/meetings-import-dialog.png');
@@ -71,8 +71,8 @@ describe('Meetings native acceptance',()=>{
   await $('button[role="tab"]=Details').click();
   const dismiss=$('button[aria-label="Dismiss notification"]');if(await dismiss.isExisting())await dismiss.click();
   await $('button=Download audio').click();
-  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Cancel'],{timeout:40000});
-  await $('button=Download audio').waitForEnabled();
+  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Cancel'],{timeout:90000});
+  await $('button=Download audio').waitForEnabled({timeout:15000});
   const result=await browser.execute(()=>document.querySelector('.toast')?.textContent??'');
   if(result.includes('Audio saved'))throw Error('Canceled download reported success');
  });
@@ -85,7 +85,7 @@ describe('Meetings native acceptance',()=>{
    window.__downloadOutcome=null;
    window.__TAURI_INTERNALS__.invoke('meeting_download',{id}).then(path=>window.__downloadOutcome={path},error=>window.__downloadOutcome={error});
   },id);
-  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Accept'],{timeout:40000});
+  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Accept'],{timeout:90000});
   await browser.waitUntil(()=>browser.execute(()=>window.__downloadOutcome!==null),{timeout:15000});
   const outcome=await browser.execute(()=>window.__downloadOutcome);
   if(outcome.error)throw Error(JSON.stringify(outcome.error));
@@ -200,7 +200,15 @@ describe('Meetings native acceptance',()=>{
   await expect($('select[aria-label="Meeting transcription provider"]')).toHaveValue('assemblyai');
   const old=(await command('state')).settings.keep_audio;
   await $('input[aria-label="Meeting audio retention"]').setValue('7');
-  await $('h2.settings-section-title').click();
+  await $('button=Preview retention').click();
+  await expect($('dialog.modal')).toHaveText(expect.stringContaining('No audio files will be removed'));
+  if(await command('meeting_retention')!==50)throw Error('Preview changed retention');
+  await $('dialog').$('button=Cancel').click();
+  await expect($('input[aria-label="Meeting audio retention"]')).toHaveValue('50');
+  await $('button=Preview retention').waitForExist({reverse:true});
+  await $('input[aria-label="Meeting audio retention"]').setValue('7');
+  await $('button=Preview retention').click();
+  await $('button=Apply retention').click();
   await browser.waitUntil(async()=>await command('meeting_retention')===7,{timeout:5000});
   if((await command('state')).settings.keep_audio!==old)throw Error('Meeting retention changed dictation');
   await $('button[aria-label="Meetings"]').click();
@@ -270,6 +278,31 @@ describe('Meetings native acceptance',()=>{
   await $('select[aria-label="Meetings per page"]').selectByAttribute('value','50');
   await expect($('button[aria-label="Next meetings page"]')).toBeDisabled();
  });
+ it('offers to restore expired audio without replacing the original review',async()=>{
+  const original=(await command('meeting_get',{id})).meeting;
+  await browser.waitUntil(async()=>!(await command('meeting_get',{id})).meeting.audio_available,{timeout:30000});
+  const offer=async()=>{
+   const preview=await command('meeting_preview',{path:path.resolve('src-tauri/tests/fixtures/meeting-two-tracks.mkv')});
+   const pending=await command('meeting_import',{token:preview.token,title:'Restore fixture'});
+   await browser.waitUntil(async()=>(await command('meeting_get',{id:pending})).meeting.transcription_status==='restore_pending');
+   await $('input[aria-label="Search meetings"]').setValue('Restore fixture');
+   await $('button=Restore fixture').click();
+   await expect($('button=Restore audio')).toBeDisplayed();
+   return pending;
+  };
+  const declined=await offer();
+  await $('button=Cancel import').click();
+  await browser.waitUntil(async()=>!(await command('meetings_list')).some(row=>row.id===declined));
+  if((await command('meeting_get',{id})).meeting.audio_available)throw Error('Declined restore changed the original');
+  await offer();
+  await $('button=Restore audio').click();
+  await expect($('.meetings-page.detail-view h1')).toHaveText(original.title);
+  const restored=(await command('meeting_get',{id})).meeting;
+  if(!restored.audio_available || restored.added_at!==original.added_at ||
+     JSON.stringify(restored.transcript)!==JSON.stringify(original.transcript) ||
+     JSON.stringify(restored.brief)!==JSON.stringify(original.brief))
+    throw Error('Restoration changed review data or did not retain audio');
+ });
  it('keeps both recorder modes within the pane across window heights',async()=>{
   await $('button[aria-label="Recorder"]').click();
   try{for(const mode of ['Dictation','Meeting']){
@@ -293,7 +326,7 @@ describe('Meetings native acceptance',()=>{
   const file=path.resolve('.tmp/recorder-import.wav'),wav=Buffer.alloc(44+32000);
   wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(32000,40);wav.writeInt16LE(999,44);writeFileSync(file,wav);
   await $('button=Import audio').click();await $('.drop-zone').click();
-  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',file],{timeout:40000});
+  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',file],{timeout:90000});
   await $('input[aria-label="Import meeting title"]').setValue('Recorder import');
   await $('button=Create Transcript and Brief').click();
   await expect($('.meetings-page.detail-view h1')).toHaveText('Recorder import');

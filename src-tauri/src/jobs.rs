@@ -150,9 +150,10 @@ impl Worker {
         self.feedback.changed();
         Ok(())
     }
-    async fn deliver(&self, j: &mut Job, text: &str, enabled: bool) -> Result<()> {
+    async fn deliver(&self, j: &mut Job, text: &str, kind: &str, enabled: bool) -> Result<()> {
         if j.eligible && j.kind == "initial" && enabled {
             tracing::info!(job_id = j.id, "clipboard_delivery_started");
+            j.delivery_kind = Some(kind.into());
             j.delivery = "writing".into();
             self.store.checkpoint(j)?;
             j.delivery = match self.clipboard.copy(text).await {
@@ -235,7 +236,8 @@ impl Worker {
             .into();
             j.realtime = None;
             self.store.transcript(j, text.clone(), Some(elapsed_ms))?;
-            self.deliver(j, &text, j.snapshot.copy_raw).await?;
+            self.deliver(j, &text, "transcript", j.snapshot.copy_raw)
+                .await?;
             self.feedback.sound_in_context("transcribed", sound_context);
             self.feedback.changed();
         }
@@ -267,7 +269,7 @@ impl Worker {
                 text.clone(),
                 Some(stage_started.elapsed().as_millis() as u64),
             )?;
-            self.deliver(j, &text, auto_copy(j)).await?;
+            self.deliver(j, &text, "transformed", auto_copy(j)).await?;
             self.feedback.sound_in_context("transformed", sound_context);
             self.feedback.changed();
         }

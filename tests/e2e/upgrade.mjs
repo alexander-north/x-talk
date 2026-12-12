@@ -15,7 +15,9 @@ describe('Installed upgrade persistence',()=>{
   if(!readFileSync(path.join(installed,'LICENSE'),'utf8').includes('Apache License')||!readFileSync(path.join(installed,'NOTICE'),'utf8').includes('Alexander North'))throw Error('Installer omitted application license notices');
   if(process.env.XTALK_UPGRADE_PHASE==='seed'){
    if(Object.values(state.credentials).some(Boolean))throw Error('Refusing a profile with existing credentials');
-   await command('save_settings',{settings:{...state.settings,theme:'night',keep_audio:37}});
+   await command('save_settings',{settings:{...state.settings,theme:'night'}});
+   const proposal=await command('audio_retention',{meetings:false,count:37,confirmation:null});
+   await command('audio_retention',{meetings:false,count:37,confirmation:proposal.token});
    await command('save_transformation',{transformation:{...state.transformation,system:'Installer upgrade acceptance marker.'}});
    await command('credential',{provider:'openai',action:'set',key:'not-a-real-key-upgrade-fixture'});
   }else{

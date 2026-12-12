@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { turnEdit } from '../../meetings/edits';
   import { listen } from '@tauri-apps/api/event';
   import {
     meetings,
@@ -54,8 +55,10 @@
     speakerFilter = $state('');
   let tab = $state('brief'),
     busy = $state(false);
-  let title = $state(''),
-    callAt = $state('');
+  let draftTitle = $state<string | undefined>(),
+    draftDate = $state<string | undefined>();
+  let title = $derived(draftTitle ?? selected?.meeting.title ?? '');
+  let callAt = $derived(draftDate ?? selected?.meeting.meeting_date?.value ?? '');
   let editTurn = $state(''),
     editText = $state(''),
     editSpeaker = $state(''),
@@ -102,7 +105,8 @@
       rows = list;
       if (id && selected?.meeting.id === id) selected = detail;
     } catch (e) {
-      notify(message(e), true);
+      // A confirmed restore or deletion can replace the selection during this read.
+      if (version === readVersion && id === selected?.meeting.id && !busy) notify(message(e), true);
     }
   }
   async function run(work: () => Promise<unknown>, success = '') {
@@ -126,8 +130,8 @@
       filter = '';
       speakerFilter = '';
       editTurn = '';
-      title = selected.meeting.title;
-      callAt = selected.meeting.meeting_date?.value ?? '';
+      draftTitle = undefined;
+      draftDate = undefined;
     });
   }
   async function edit(change: Edit) {
@@ -136,6 +140,34 @@
     return run(async () => {
       selected = await meetings.edit(id, revision, change);
     }, 'Saved');
+  }
+  async function saveDetails() {
+    const savedTitle = draftTitle,
+      savedDate = draftDate;
+    if (await edit({ kind: 'metadata', title: savedTitle, call_at: savedDate })) {
+      if (savedTitle === draftTitle) draftTitle = undefined;
+      if (savedDate === draftDate) draftDate = undefined;
+    }
+  }
+  async function resolveOffer(restore: boolean) {
+    if (!current || busy) return;
+    const { id, revision } = current;
+    readVersion++;
+    await run(
+      async () => {
+        if (restore) {
+          const original = await meetings.restore(id, revision);
+          selected = await meetings.get(original);
+          draftTitle = undefined;
+          draftDate = undefined;
+          tab = 'brief';
+        } else {
+          await meetings.delete(id, revision);
+          selected = null;
+        }
+      },
+      restore ? 'Audio restored' : 'Import dismissed',
+    );
   }
   function speakerColor(id: string) {
     let hash = 0;
@@ -226,6 +258,7 @@
               class="subtle-button"
               disabled={busy ||
                 [
+                  'restore_pending',
                   'importing',
                   'extracting',
                   'converting',
@@ -242,15 +275,17 @@
           <div class="meeting-preview">
             <button class="text-preview" onclick={() => open(row.id)}
               >{row.preview ??
-                (row.status === 'failed'
-                  ? 'Processing needs attention. Open this recording for details.'
-                  : 'Your transcript and meeting brief will appear here when processing finishes.')}</button
+                (row.status === 'restore_pending'
+                  ? 'Matching meeting found. Open to restore its audio without re-transcribing.'
+                  : row.status === 'failed'
+                    ? 'Processing needs attention. Open this recording for details.'
+                    : 'Your transcript and meeting brief will appear here when processing finishes.')}</button
             >
           </div>
           <p class="recording-meta">
             {duration(row.duration ?? 0)} · {row.speakers
               ? `${row.speakers} speakers`
-              : 'Speakers pending'}{#if !row.audio_available && !['importing', 'extracting', 'converting', 'queued'].includes(row.status)}
+              : 'Speakers pending'}{#if !row.audio_available && !['restore_pending', 'importing', 'extracting', 'converting', 'queued'].includes(row.status)}
               · Audio not retained{/if}
           </p>
           <div class="card-bottom">
@@ -282,321 +317,346 @@
         void load();
       }}><Icon name="left" size={16} />All meetings</button
     >
-    <div class="page-heading">
-      <div>
-        <p class="badge meeting-status">
-          {#if processing(current.transcription_status)}<Activity />{/if}{stageLabel(
-            current.transcription_status,
-          )}
+    {#if selected?.restore_title}
+      <section class="meeting-panel">
+        <h2>Restore audio to {selected.restore_title}?</h2>
+        <p>
+          This import matches an existing meeting. Keep its original date, title, transcript, speaker edits
+          and brief. No provider will be contacted.
         </p>
-        <h1>{current.title}</h1>
-        <p class="muted">
-          {duration(current.duration_seconds ?? 0)} · {transcript?.speakers.length ?? 0} speakers
+        <p>
+          The restored audio will count as the newest recording for retention and may replace older audio.
+          Cancel removes only this pending import.
         </p>
-      </div>
-      <button disabled={busy} onclick={() => run(() => meetings.copy(current!.id), 'Meeting JSON copied')}
-        ><Icon name="copy" size={16} />Copy meeting JSON</button
-      >
-    </div>
-    {#if current.capture_warning}<p class="banner" role="status">{current.capture_warning}</p>{/if}
-    {#if selected?.error}<div class="banner error" role="alert">{selected.error}</div>{/if}
-    {#if current.transcription_status === 'submission_unknown'}<p class="banner">
-        The provider may have accepted the previous request. Review its dashboard before retrying; another
-        request may incur another charge.
-      </p>{/if}
-    <div class="meeting-review-toolbar">
-      <div class="meeting-audio">
-        <AudioPlayer
-          entry={{
-            id: `meeting:${current.id}`,
-            title: current.title,
-            audio: current.audio_available ? current.id : null,
-            duration: current.duration_seconds ?? 0,
-          }}
-          {playback}
-          disabled={busy || recording}
-          {run}
-          play={(_id, start, paused) => meetings.play(current!.id, start, paused)}
-        />
-      </div>
-      <div class="meeting-tabs" role="tablist" aria-label="Meeting review">
-        {#each [['brief', 'Meeting brief'], ['transcript', 'Transcript'], ['speakers', 'Manage speakers'], ['details', 'Details']] as [key, label]}<button
-            role="tab"
-            aria-selected={tab === key}
-            class:chosen={tab === key}
-            onclick={() => (tab = key)}>{label}</button
-          >{/each}
-      </div>
-    </div>
-    <section class="meeting-panel" class:contained={tab === 'brief' || tab === 'transcript'}>
-      {#if tab === 'brief'}
-        <div class="meeting-card-heading">
-          <h2>Meeting brief</h2>
-          <button
-            class="subtle-button"
-            disabled={busy || !transcript || !canRetry}
-            onclick={() => edit({ kind: 'retry', transcription: false })}
-            >{#if processing(current.transcription_status)}<Activity />{:else}<Icon
-                name="spark"
-                size={16}
-              />{/if}Regenerate brief</button
-          >
+        <div class="actions">
+          <button disabled={busy} onclick={() => resolveOffer(false)}>Cancel import</button>
+          <button class="primary" disabled={busy} onclick={() => resolveOffer(true)}>Restore audio</button>
         </div>
-        {#if current.brief.stale}<p class="banner">
-            This brief predates transcript or speaker changes. Regenerate it to reflect your edits.
-          </p>{/if}
-        {#if brief}<p class="meeting-summary">{brief.summary}</p>
-          <div class="actions summary-evidence">
-            <span class="help">AI-generated brief</span>{#each brief.summary_segment_ids ?? [] as id}<button
-                class="subtle-button"
-                onclick={() => supporting(id)}>Source {id.replace('seg_', '')}</button
-              >{/each}
+      </section>
+    {:else}
+      <div class="page-heading">
+        <div>
+          <p class="badge meeting-status">
+            {#if processing(current.transcription_status)}<Activity />{/if}{stageLabel(
+              current.transcription_status,
+            )}
+          </p>
+          <h1>{current.title}</h1>
+          <p class="muted">
+            {duration(current.duration_seconds ?? 0)} · {transcript?.speakers.length ?? 0} speakers
+          </p>
+        </div>
+        <button disabled={busy} onclick={() => run(() => meetings.copy(current!.id), 'Meeting JSON copied')}
+          ><Icon name="copy" size={16} />Copy meeting JSON</button
+        >
+      </div>
+      {#if current.capture_warning}<p class="banner" role="status">{current.capture_warning}</p>{/if}
+      {#if selected?.error}<div class="banner error" role="alert">{selected.error}</div>{/if}
+      {#if current.transcription_status === 'submission_unknown'}<p class="banner">
+          The provider may have accepted the previous request. Review its dashboard before retrying; another
+          request may incur another charge.
+        </p>{/if}
+      <div class="meeting-review-toolbar">
+        <div class="meeting-audio">
+          <AudioPlayer
+            entry={{
+              id: `meeting:${current.id}`,
+              title: current.title,
+              audio: current.audio_available ? current.id : null,
+              duration: current.duration_seconds ?? 0,
+            }}
+            {playback}
+            disabled={busy || recording}
+            {run}
+            play={(_id, start, paused) => meetings.play(current!.id, start, paused)}
+          />
+        </div>
+        <div class="meeting-tabs" role="tablist" aria-label="Meeting review">
+          {#each [['brief', 'Meeting brief'], ['transcript', 'Transcript'], ['speakers', 'Manage speakers'], ['details', 'Details']] as [key, label]}<button
+              role="tab"
+              aria-selected={tab === key}
+              class:chosen={tab === key}
+              onclick={() => (tab = key)}>{label}</button
+            >{/each}
+        </div>
+      </div>
+      <section class="meeting-panel" class:contained={tab === 'brief' || tab === 'transcript'}>
+        {#if tab === 'brief'}
+          <div class="meeting-card-heading">
+            <h2>Meeting brief</h2>
+            <button
+              class="subtle-button"
+              disabled={busy || !transcript || !canRetry}
+              onclick={() => edit({ kind: 'retry', transcription: false })}
+              >{#if processing(current.transcription_status)}<Activity />{:else}<Icon
+                  name="spark"
+                  size={16}
+                />{/if}Regenerate brief</button
+            >
           </div>
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to focus and scroll this region.) -->
-          <div class="panel-scroll" role="region" aria-label="Brief content" tabindex="0">
-            {#each [['Topics', brief.topics], ['Decisions', brief.decisions], ['Open questions', brief.open_questions]] as [string, Evidence[]][] as section}
-              <h3>{section[0]}</h3>
-              {#each section[1] as item}<div class="brief-item">
-                  <p>{item.text}</p>
+          {#if current.brief.stale}<p class="banner">
+              This brief predates transcript or speaker changes. Regenerate it to reflect your edits.
+            </p>{/if}
+          {#if brief}<p class="meeting-summary">{brief.summary}</p>
+            <div class="actions summary-evidence">
+              <span class="help">AI-generated brief</span>{#each brief.summary_segment_ids ?? [] as id}<button
+                  class="subtle-button"
+                  onclick={() => supporting(id)}>Source {id.replace('seg_', '')}</button
+                >{/each}
+            </div>
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to focus and scroll this region.) -->
+            <div class="panel-scroll" role="region" aria-label="Brief content" tabindex="0">
+              {#each [['Topics', brief.topics], ['Decisions', brief.decisions], ['Open questions', brief.open_questions]] as [string, Evidence[]][] as section}
+                <h3>{section[0]}</h3>
+                {#each section[1] as item}<div class="brief-item">
+                    <p>{item.text}</p>
+                    <div class="evidence-links">
+                      {#each item.segment_ids as id}<button
+                          class="subtle-button"
+                          onclick={() => supporting(id)}
+                          >{duration(transcript?.turns.find((t) => t.id === id)?.start ?? 0)}</button
+                        >{/each}
+                    </div>
+                  </div>{:else}<p class="muted">None recorded.</p>{/each}
+              {/each}
+              <h3>Action items</h3>
+              {#each brief.actions as action}<div class="brief-item">
+                  <p>{action.text}</p>
+                  <small>{action.owner ?? 'No owner stated'} · {action.due ?? 'No due date stated'}</small>
                   <div class="evidence-links">
-                    {#each item.segment_ids as id}<button class="subtle-button" onclick={() => supporting(id)}
+                    {#each action.segment_ids as id}<button
+                        class="subtle-button"
+                        onclick={() => supporting(id)}
                         >{duration(transcript?.turns.find((t) => t.id === id)?.start ?? 0)}</button
                       >{/each}
                   </div>
-                </div>{:else}<p class="muted">None recorded.</p>{/each}
-            {/each}
-            <h3>Action items</h3>
-            {#each brief.actions as action}<div class="brief-item">
-                <p>{action.text}</p>
-                <small>{action.owner ?? 'No owner stated'} · {action.due ?? 'No due date stated'}</small>
-                <div class="evidence-links">
-                  {#each action.segment_ids as id}<button class="subtle-button" onclick={() => supporting(id)}
-                      >{duration(transcript?.turns.find((t) => t.id === id)?.start ?? 0)}</button
-                    >{/each}
-                </div>
-              </div>{:else}<p class="muted">No explicit commitments recorded.</p>{/each}
-            <h3>Suggested follow-up questions</h3>
-            {#each brief.suggested_follow_ups as question}<p>{question}</p>{:else}<p class="muted">
-                None suggested.
-              </p>{/each}
-          </div>{:else}<div class="empty">
-            {#if processing(current.transcription_status)}<Activity size={30} />{:else}<Icon
-                name="spark"
-                size={30}
-              />{/if}
-            <h2>
-              {current.brief.status === 'failed' ? 'Brief needs attention' : 'Your brief is on its way'}
-            </h2>
-            <p>
-              {current.brief.error ??
-                'The transcript is saved independently. You can review and copy it as soon as it is ready.'}
-            </p>
-          </div>{/if}
-      {:else if tab === 'transcript'}
-        <div class="table-toolbar">
-          <label class="search-field"
-            ><Icon name="search" size={16} /><input
-              bind:value={filter}
-              placeholder="Find in transcript…"
-              aria-label="Search transcript"
-            /></label
-          ><select bind:value={speakerFilter} aria-label="Filter speaker"
-            ><option value="">All speakers</option>{#each transcript?.speakers ?? [] as speaker}<option
-                value={speaker.id}>{speaker.name}</option
-              >{/each}</select
-          >
-        </div>
-        <p class="help">
-          Copy meeting JSON always includes the complete corrected transcript, correction provenance, and
-          brief, regardless of these filters.
-        </p>
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to focus and scroll this region.) -->
-        <div class="panel-scroll" role="region" aria-label="Transcript turns" tabindex="0">
-          {#each turns as turn (turn.id)}<article
-              class="meeting-turn"
-              id={`turn-${turn.id}`}
-              style:border-left={`3px solid ${speakerColor(turn.speaker_id)}`}
+                </div>{:else}<p class="muted">No explicit commitments recorded.</p>{/each}
+              <h3>Suggested follow-up questions</h3>
+              {#each brief.suggested_follow_ups as question}<p>{question}</p>{:else}<p class="muted">
+                  None suggested.
+                </p>{/each}
+            </div>{:else}<div class="empty">
+              {#if processing(current.transcription_status)}<Activity size={30} />{:else}<Icon
+                  name="spark"
+                  size={30}
+                />{/if}
+              <h2>
+                {current.brief.status === 'failed' ? 'Brief needs attention' : 'Your brief is on its way'}
+              </h2>
+              <p>
+                {current.brief.error ??
+                  'The transcript is saved independently. You can review and copy it as soon as it is ready.'}
+              </p>
+            </div>{/if}
+        {:else if tab === 'transcript'}
+          <div class="table-toolbar">
+            <label class="search-field"
+              ><Icon name="search" size={16} /><input
+                bind:value={filter}
+                placeholder="Find in transcript…"
+                aria-label="Search transcript"
+              /></label
+            ><select bind:value={speakerFilter} aria-label="Filter speaker"
+              ><option value="">All speakers</option>{#each transcript?.speakers ?? [] as speaker}<option
+                  value={speaker.id}>{speaker.name}</option
+                >{/each}</select
             >
-              <div class="meeting-card-heading">
-                <span class="turn-name"
-                  ><strong>{name(turn.speaker_id)}</strong><button
-                    class="icon-button"
-                    aria-label="Edit turn"
-                    disabled={busy || editingBlocked}
-                    onclick={() => {
-                      editTurn = turn.id;
-                      editText = turn.text;
-                      editSpeaker = turn.speaker_id;
-                      editName = name(turn.speaker_id);
-                    }}><Icon name="edit" size={15} /></button
-                  ></span
-                ><button
-                  class="subtle-button"
-                  disabled={busy || !current.audio_available}
-                  onclick={() => run(() => meetings.play(current!.id, turn.start))}
-                  >{duration(turn.start)}–{duration(turn.end)} · Play</button
-                >
-              </div>
-              {#if editTurn === turn.id}<div class="turn-speaker-fields">
-                  <label
-                    >Speaker<select
-                      aria-label="Turn speaker"
-                      bind:value={editSpeaker}
-                      onchange={(e) => {
-                        editSpeaker = e.currentTarget.value;
-                        editName = name(editSpeaker);
-                      }}
-                      >{#each transcript?.speakers ?? [] as speaker}<option value={speaker.id}
-                          >{speaker.name}</option
-                        >{/each}</select
-                    ></label
-                  ><label
-                    >Speaker name<input
-                      aria-label="Turn speaker name"
-                      bind:value={editName}
-                      maxlength="200"
-                      required
-                    /></label
-                  >
-                </div>
-                <p class="help rename-help">Renaming updates this speaker throughout the meeting.</p>
-                <label>Turn text<textarea rows="4" bind:value={editText}></textarea></label>
-                <div class="actions">
-                  <button onclick={() => (editTurn = '')}>Cancel</button><button
-                    disabled={busy || editingBlocked}
-                    onclick={async () => {
-                      if (
-                        await edit({
-                          kind: 'correct',
-                          turn: turn.id,
-                          correction: { text: editText, speaker: editSpeaker },
-                          speaker_name: editName !== name(editSpeaker) ? editName : undefined,
-                        })
-                      )
-                        editTurn = '';
-                    }}>Save</button
-                  >
-                </div>
-              {:else}<p class="turn-text">{turn.text}</p>
-                <div class="actions">
-                  {#if turn.correction.text !== null || turn.correction.speaker !== null}<button
-                      class="subtle-button"
+          </div>
+          <p class="help">
+            Copy meeting JSON always includes the complete corrected transcript, correction provenance, and
+            brief, regardless of these filters.
+          </p>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to focus and scroll this region.) -->
+          <div class="panel-scroll" role="region" aria-label="Transcript turns" tabindex="0">
+            {#each turns as turn (turn.id)}<article
+                class="meeting-turn"
+                id={`turn-${turn.id}`}
+                style:border-left={`3px solid ${speakerColor(turn.speaker_id)}`}
+              >
+                <div class="meeting-card-heading">
+                  <span class="turn-name"
+                    ><strong>{name(turn.speaker_id)}</strong><button
+                      class="icon-button"
+                      aria-label="Edit turn"
                       disabled={busy || editingBlocked}
-                      onclick={() => edit({ kind: 'correct', turn: turn.id, correction: null })}
-                      >Restore original turn</button
-                    >{/if}
-                </div>{/if}
-            </article>{:else}<p class="empty">
-              {transcript
-                ? 'No turns match these filters.'
-                : 'The transcript will appear here after processing.'}
-            </p>{/each}
-        </div>
-      {:else if tab === 'speakers'}
-        <h2>The people in this conversation</h2>
-        <p class="help speaker-intro">
-          Estimated time measures diarized turn coverage, including pauses. Speakers may overlap.
-        </p>
-        {#each transcript?.speakers ?? [] as speaker}<form
-            class="speaker-row"
+                      onclick={() => {
+                        editTurn = turn.id;
+                        editText = turn.text;
+                        editSpeaker = turn.speaker_id;
+                        editName = name(turn.speaker_id);
+                      }}><Icon name="edit" size={15} /></button
+                    ></span
+                  ><button
+                    class="subtle-button"
+                    disabled={busy || !current.audio_available}
+                    onclick={() => run(() => meetings.play(current!.id, turn.start))}
+                    >{duration(turn.start)}–{duration(turn.end)} · Play</button
+                  >
+                </div>
+                {#if editTurn === turn.id}<div class="turn-speaker-fields">
+                    <label
+                      >Speaker<select
+                        aria-label="Turn speaker"
+                        bind:value={editSpeaker}
+                        onchange={(e) => {
+                          editSpeaker = e.currentTarget.value;
+                          editName = name(editSpeaker);
+                        }}
+                        >{#each transcript?.speakers ?? [] as speaker}<option value={speaker.id}
+                            >{speaker.name}</option
+                          >{/each}</select
+                      ></label
+                    ><label
+                      >Speaker name<input
+                        aria-label="Turn speaker name"
+                        bind:value={editName}
+                        maxlength="200"
+                        required
+                      /></label
+                    >
+                  </div>
+                  <p class="help rename-help">Renaming updates this speaker throughout the meeting.</p>
+                  <label>Turn text<textarea rows="4" bind:value={editText}></textarea></label>
+                  <div class="actions">
+                    <button onclick={() => (editTurn = '')}>Cancel</button><button
+                      disabled={busy || editingBlocked}
+                      onclick={async () => {
+                        if (await edit(turnEdit(turn, editText, editSpeaker, editName, name(editSpeaker))))
+                          editTurn = '';
+                      }}>Save</button
+                    >
+                  </div>
+                {:else}<p class="turn-text">{turn.text}</p>
+                  <div class="actions">
+                    {#if turn.correction.text !== null || turn.correction.speaker !== null}<button
+                        class="subtle-button"
+                        disabled={busy || editingBlocked}
+                        onclick={() => edit({ kind: 'correct', turn: turn.id, correction: null })}
+                        >Restore original turn</button
+                      >{/if}
+                  </div>{/if}
+              </article>{:else}<p class="empty">
+                {transcript
+                  ? 'No turns match these filters.'
+                  : 'The transcript will appear here after processing.'}
+              </p>{/each}
+          </div>
+        {:else if tab === 'speakers'}
+          <h2>The people in this conversation</h2>
+          <p class="help speaker-intro">
+            Estimated time measures diarized turn coverage, including pauses. Speakers may overlap.
+          </p>
+          {#each transcript?.speakers ?? [] as speaker}<form
+              class="speaker-row"
+              onsubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                void edit({ kind: 'name', speaker: speaker.id, name: String(data.get('name')) });
+              }}
+            >
+              <div class="speaker-name">
+                <label>Speaker name<input name="name" value={speaker.name} maxlength="200" required /></label
+                ><button disabled={busy || editingBlocked}>Save name</button>
+              </div>
+              <small
+                >{speaker.turn_count} turns · {speaker.word_count} words · {duration(
+                  speaker.estimated_turn_coverage_seconds,
+                )}</small
+              >
+            </form>{/each}
+          <h3>Merge speakers</h3>
+          <p class="help">
+            Combine two labels that refer to the same person. Merges can be undone in reverse order.
+          </p>
+          <div class="actions">
+            <select bind:value={mergeFrom} aria-label="Speaker to merge"
+              ><option value="">Choose speaker</option>{#each transcript?.speakers ?? [] as s}<option
+                  value={s.id}>{s.name}</option
+                >{/each}</select
+            ><span>into</span><select bind:value={mergeInto} aria-label="Merge destination"
+              ><option value="">Choose speaker</option>{#each transcript?.speakers ?? [] as s}<option
+                  value={s.id}>{s.name}</option
+                >{/each}</select
+            ><button
+              disabled={busy || editingBlocked || !mergeFrom || !mergeInto || mergeFrom === mergeInto}
+              onclick={() => (confirmation = 'merge')}>Preview merge</button
+            ><button
+              disabled={busy || editingBlocked || !selected?.merges}
+              onclick={() => edit({ kind: 'undo_merge' })}>Undo last merge</button
+            >
+          </div>
+        {:else}
+          <h2>Meeting details</h2>
+          <button
+            disabled={busy}
+            onclick={() => run(() => meetings.copy(current!.id, true), 'Detailed meeting JSON copied')}
+            >Copy detailed JSON</button
+          >
+          <form
             onsubmit={(e) => {
               e.preventDefault();
-              const data = new FormData(e.currentTarget);
-              void edit({ kind: 'name', speaker: speaker.id, name: String(data.get('name')) });
+              void saveDetails();
             }}
           >
-            <div class="speaker-name">
-              <label>Speaker name<input name="name" value={speaker.name} maxlength="200" required /></label
-              ><button disabled={busy || editingBlocked}>Save name</button>
-            </div>
-            <small
-              >{speaker.turn_count} turns · {speaker.word_count} words · {duration(
-                speaker.estimated_turn_coverage_seconds,
-              )}</small
+            <label
+              >Title<input
+                value={title}
+                oninput={(e) => (draftTitle = e.currentTarget.value)}
+                maxlength="500"
+                required
+              /></label
+            ><label
+              >Meeting date (optional)<input
+                value={callAt}
+                oninput={(e) => (draftDate = e.currentTarget.value)}
+                placeholder="YYYY-MM-DD or timestamp with time zone"
+              /></label
             >
-          </form>{/each}
-        <h3>Merge speakers</h3>
-        <p class="help">
-          Combine two labels that refer to the same person. Merges can be undone in reverse order.
-        </p>
-        <div class="actions">
-          <select bind:value={mergeFrom} aria-label="Speaker to merge"
-            ><option value="">Choose speaker</option>{#each transcript?.speakers ?? [] as s}<option
-                value={s.id}>{s.name}</option
-              >{/each}</select
-          ><span>into</span><select bind:value={mergeInto} aria-label="Merge destination"
-            ><option value="">Choose speaker</option>{#each transcript?.speakers ?? [] as s}<option
-                value={s.id}>{s.name}</option
-              >{/each}</select
-          ><button
-            disabled={busy || editingBlocked || !mergeFrom || !mergeInto || mergeFrom === mergeInto}
-            onclick={() => (confirmation = 'merge')}>Preview merge</button
-          ><button
-            disabled={busy || editingBlocked || !selected?.merges}
-            onclick={() => edit({ kind: 'undo_merge' })}>Undo last merge</button
-          >
-        </div>
-      {:else}
-        <h2>Meeting details</h2>
-        <button
-          disabled={busy}
-          onclick={() => run(() => meetings.copy(current!.id, true), 'Detailed meeting JSON copied')}
-          >Copy detailed JSON</button
-        >
-        <form
-          onsubmit={(e) => {
-            e.preventDefault();
-            void edit({ kind: 'metadata', title, call_at: callAt });
-          }}
-        >
-          <label>Title<input bind:value={title} maxlength="500" required /></label><label
-            >Meeting date (optional)<input
-              bind:value={callAt}
-              placeholder="YYYY-MM-DD or timestamp with time zone"
-            /></label
-          >
-          <p class="help">
-            {current.meeting_date
-              ? `${current.meeting_date.source === 'recording_start' ? 'Recording start from this computer' : 'User-entered date'} · ${current.meeting_date.timezone ?? 'Time and time zone unknown'}`
-              : 'Meeting date unknown; import dates and filenames are not treated as evidence.'}
-          </p>
-          <button disabled={busy}>Save details</button>
-        </form>
-        <dl>
-          <dt>Source</dt>
-          <dd>{current.source}{current.filename ? ` · ${current.filename}` : ''}</dd>
-          <dt>Audio</dt>
-          <dd>
-            {current.audio_available
-              ? 'Retained'
-              : 'No longer retained; transcript and brief remain available'}
-          </dd>
-          <dt>Transcription</dt>
-          <dd>
-            {transcript ? `${transcript.provider} · ${transcript.model ?? 'Model not reported'}` : 'Pending'}
-          </dd>
-          <dt>Brief</dt>
-          <dd>{current.brief.provider} · {current.brief.actual_model ?? current.brief.model}</dd>
-        </dl>
-        <div class="actions">
-          <button
-            disabled={busy || !current.audio_available}
-            onclick={() =>
-              run(async () => {
-                if (await meetings.download(current!.id)) notify('Audio saved');
-              })}><Icon name="download" size={16} />Download audio</button
-          ><button
-            disabled={busy || !current.audio_available || !canRetry}
-            onclick={() => (confirmation = 'retry')}>Re-transcribe</button
-          ><button
-            class="danger"
-            disabled={busy ||
-              ['importing', 'extracting', 'converting'].includes(current.transcription_status)}
-            onclick={() => (confirmation = 'delete')}>Delete meeting</button
-          >
-        </div>
-      {/if}
-    </section>
+            <p class="help">
+              {current.meeting_date
+                ? `${current.meeting_date.source === 'recording_start' ? 'Recording start from this computer' : 'User-entered date'} · ${current.meeting_date.timezone ?? 'Time and time zone unknown'}`
+                : 'Meeting date unknown; import dates and filenames are not treated as evidence.'}
+            </p>
+            <button disabled={busy}>Save details</button>
+          </form>
+          <dl>
+            <dt>Source</dt>
+            <dd>{current.source}{current.filename ? ` · ${current.filename}` : ''}</dd>
+            <dt>Audio</dt>
+            <dd>
+              {current.audio_available
+                ? 'Retained'
+                : 'No longer retained; transcript and brief remain available'}
+            </dd>
+            <dt>Transcription</dt>
+            <dd>
+              {transcript
+                ? `${transcript.provider} · ${transcript.model ?? 'Model not reported'}`
+                : 'Pending'}
+            </dd>
+            <dt>Brief</dt>
+            <dd>{current.brief.provider} · {current.brief.actual_model ?? current.brief.model}</dd>
+          </dl>
+          <div class="actions">
+            <button
+              disabled={busy || !current.audio_available}
+              onclick={() =>
+                run(async () => {
+                  if (await meetings.download(current!.id)) notify('Audio saved');
+                })}><Icon name="download" size={16} />Download audio</button
+            ><button
+              disabled={busy || !current.audio_available || !canRetry}
+              onclick={() => (confirmation = 'retry')}>Re-transcribe</button
+            ><button
+              class="danger"
+              disabled={busy ||
+                ['importing', 'extracting', 'converting'].includes(current.transcription_status)}
+              onclick={() => (confirmation = 'delete')}>Delete meeting</button
+            >
+          </div>
+        {/if}
+      </section>
+    {/if}
   {/if}
   {#if importing}<MeetingImport close={() => (importing = false)} created={load} />{/if}
   {#if confirmation && current}<dialog

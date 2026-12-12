@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 async function command(name, args={}) { return browser.execute((name,args)=>window.__TAURI_INTERNALS__.invoke(name,args),name,args); }
 describe('Windows desktop application', () => {
- after(async()=>{const s=await command('state');await command('save_settings',{settings:{...s.settings,theme:'system',keep_audio:100,transform:false}});await $('button[aria-label="Transcripts"]').click();mkdirSync('.tmp',{recursive:true});await browser.saveScreenshot('.tmp/acceptance-ui.png');});
+ after(async()=>{const s=await command('state');await command('save_settings',{settings:{...s.settings,theme:'system',transform:false}});await $('button[aria-label="Transcripts"]').click();mkdirSync('.tmp',{recursive:true});await browser.saveScreenshot('.tmp/acceptance-ui.png');});
  it('loads bundled UI and authoritative native state', async () => {
   await expect($('button[aria-label="Recorder"] img')).toHaveAttribute('alt','x-talk');
   const s=await command('state');
@@ -23,7 +23,7 @@ describe('Windows desktop application', () => {
   await expect((await $$('textarea.prompt'))[0]).toHaveValue(expect.stringContaining('conservative speech-to-text transcript cleaner'));
  });
  it('persists preferences and rejects stale revision updates', async () => {
-  const s=await command('state');const settings={...s.settings,theme:'night',keep_audio:1};
+  const s=await command('state');const settings={...s.settings,theme:'night'};
   const saved=await command('save_settings',{settings});
   if(saved.theme!=='night'||saved.revision!==settings.revision+1)throw new Error('Preferences did not persist');
   const rejected=await browser.execute(async(settings)=>{try{await window.__TAURI_INTERNALS__.invoke('save_settings',{settings});return false;}catch{return true;}},settings);if(!rejected)throw new Error('Stale settings accepted');

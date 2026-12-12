@@ -246,6 +246,14 @@
                     {duration(e.duration)}{#if wordCount(e.transcript)}
                       · {wordCount(e.transcript)} words{/if}
                   </p>
+                  {#if jobs(e)[0]?.delivery === 'copy_failed'}
+                    <p class="stage-error">
+                      Automatic copy failed. Use Copy for the saved {jobs(e)[0].delivery_kind ===
+                      'transformed'
+                        ? 'transformed text'
+                        : 'transcript'}.
+                    </p>
+                  {/if}
                   {#if jobs(e)[0] && jobs(e)[0].status !== 'complete'}{@const job = jobs(e)[0]}
                     <div class="row-status" class:error-text={['failed', 'unknown'].includes(job.status)}>
                       {#if ['queued', 'running', 'canceling'].includes(job.status)}<Activity

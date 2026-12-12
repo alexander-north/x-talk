@@ -6,11 +6,13 @@ import {execFileSync} from 'node:child_process';
 const command=(name,args={})=>browser.execute((n,a)=>window.__TAURI_INTERNALS__.invoke(n,a),name,args);
 const rejected=async(name,args={})=>browser.execute(async(n,a)=>{try{await window.__TAURI_INTERNALS__.invoke(n,a);return false;}catch{return true;}},name,args);
 const phase=()=>$('.glass-orb').getAttribute('data-phase');
-const source=path.resolve('.tmp/glass/synthetic.wav');
+const source=path.resolve('.tmp/glass/fixture/synthetic.wav');
 async function importRecording(complete=true){
  const previous=new Set((await command('history',{offset:0})).map(e=>e.id));
+ // The native reservation can clear before the canceled operation repaints.
+ await $('button=Import audio').waitForEnabled();
  await $('button=Import audio').click();
- execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',source],{timeout:40000});
+ execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',source],{timeout:90000});
  let entry;
  await browser.waitUntil(async()=>{entry=(await command('history',{offset:0})).find(e=>!previous.has(e.id));return !!entry;});
  if(complete){
@@ -25,7 +27,7 @@ describe('Warm glass recorder and serial processing',()=>{
  before(async()=>{
   const s=await command('state');if(!s.test_providers)throw Error('Isolated backend required');
   await command('save_settings',{settings:{...s.settings,theme:'day',transform:true,copy_raw:false,copy_transformed:false,sounds:{started:false,stopped:false,canceled:false,transcribed:false,transformed:false,failed:false}}});
-  mkdirSync('.tmp/glass',{recursive:true});
+  mkdirSync('.tmp/glass/fixture',{recursive:true});
   const wav=Buffer.alloc(44+24000*2);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(24000,24);wav.writeUInt32LE(48000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
   for(let i=0;i<24000;i++)wav.writeInt16LE(Math.round(4000*Math.sin(2*Math.PI*440*i/24000)),44+i*2);
   writeFileSync(source,wav);

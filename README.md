@@ -23,7 +23,7 @@ You'll need an API key from a supported provider. There's no x-talk account or a
 3. Press **Ctrl+Alt+Space**, talk, and press it again to stop. The microphone button works too.
 4. Paste! With automatic copying enabled, your transcript goes straight to the clipboard. You can also copy it from the app.
 
-For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**.
+For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**. If the clipboard is busy, use the Copy button in the warning to copy the saved result without another provider request.
 
 **Ctrl+Alt+Escape** cancels. Canceling a recording discards it; canceling processing keeps saved audio and text. Requests already sent to a provider may still incur charges.
 
@@ -53,7 +53,7 @@ If the start sound sneaks into your recording, try headphones or turn that cue o
 
 - Audio goes to your chosen transcription provider. Cleanup sends your transcript and configured prompts/context to its provider. Their pricing, privacy, and retention policies apply.
 - Keys stay in **Windows Credential Manager**. The app doesn't load `.env` files.
-- Recordings and text stay under `%LOCALAPPDATA%\com.xander.xtalk`. Audio retention is configurable. Deleting local recordings doesn't delete copies already sent to providers.
+- Recordings and text stay under `%LOCALAPPDATA%\com.xander.xtalk`. Preview and confirm audio retention changes in Settings. Re-importing matching audio after it expires offers to restore it to the existing meeting without a provider request. Restored audio counts as the newest for retention. Deleting local recordings doesn't delete copies already sent to providers.
 - No built-in analytics or diagnostic uploads. Diagnostic logs are local, on by default, and exclude credentials, audio, transcript text, and filenames. Find or disable them in General. Review logs before sharing them.
 
 ## Found something weird?

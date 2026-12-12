@@ -63,6 +63,7 @@
       false,
   );
   let paused = $derived(snapshot?.jobs.filter((j) => ['paused', 'unknown'].includes(j.status)) ?? []);
+  let acknowledgedCopy = $state('');
   let latestJob = $derived(
     snapshot?.jobs.filter((j) => j.entry_id === latest?.id).sort((a, b) => b.seq - a.seq)[0],
   );
@@ -144,6 +145,18 @@
       busy = false;
     }
   }
+  async function copyOutput(id: string, kind: string) {
+    const job = latestJob;
+    const ok = await run(() => api.copy(id, kind), 'Copied');
+    if (
+      ok &&
+      job?.entry_id === id &&
+      job.delivery === 'copy_failed' &&
+      kind === (job.delivery_kind ?? (latest?.transformed ? 'transformed' : 'transcript'))
+    )
+      acknowledgedCopy = job.id + kind;
+    return ok;
+  }
   async function control(action: string) {
     error = '';
     captureBusy = true;
@@ -184,12 +197,6 @@
     await action?.();
   }
   function jobLabel(job: Job) {
-    if (job.status === 'complete')
-      return job.delivery === 'copy_failed'
-        ? 'Saved · clipboard busy; use Copy'
-        : job.delivery === 'copied'
-          ? 'Copied to clipboard'
-          : 'Saved';
     if (job.status === 'unknown') return 'Response lost · retry may incur another charge';
     return job.status === 'running' ? job.stage : job.status;
   }
@@ -387,6 +394,17 @@
         >
       </div>{/if}
 
+    {#if latestJob?.delivery === 'copy_failed' && latest && !snapshot?.capture.active && !$captureStatus?.id}
+      {@const kind = latestJob.delivery_kind ?? (latest.transformed ? 'transformed' : 'transcript')}
+      {#if acknowledgedCopy !== latestJob.id + kind}
+        <div class="banner error" role="alert">
+          <span>Saved, but the clipboard was busy. Paste may still use older text.</span>
+          <button disabled={busy} onclick={() => copyOutput(latest!.id, kind)}
+            >Copy {kind === 'transformed' ? 'transformed text' : 'transcript'}</button
+          >
+        </div>
+      {/if}
+    {/if}
     {#if snapshot?.capture.error}<div class="banner error" role="alert">
         {snapshot.capture.error.message}
       </div>{/if}
@@ -438,7 +456,7 @@
           {busy}
           {compact}
           {control}
-          copy={(id, kind) => run(() => api.copy(id, kind), 'Copied')}
+          copy={copyOutput}
         />{/if}
       {#if latestJob && ['failed', 'unknown', 'paused'].includes(latestJob.status)}<div
           class="home-job-error stage-error"

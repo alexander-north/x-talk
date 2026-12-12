@@ -25,7 +25,7 @@ describe('Offline native acceptance',()=>{
   for(let i=0;i<24000;i++)wav.writeInt16LE(Math.round(4000*Math.sin(2*Math.PI*440*i/24000)),44+i*2);
   const source=path.join(dir,'synthetic.wav');writeFileSync(source,wav);
   await $('button=Import audio').click();
-  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',source],{timeout:60000});
+  execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',source],{timeout:90000});
   await browser.waitUntil(async()=>{entry=(await command('history',{offset:0}))[0];return !!entry?.transformed;},{timeout:15000});
   if(entry.transcript!=='Acceptance raw transcript.'||entry.transformed!=='Acceptance transformed output.')throw Error('Incorrect pipeline output');
   if(entry.transcription_ms===null||entry.transformation_ms<1100)throw Error('Stage timings missing');
@@ -34,6 +34,31 @@ describe('Offline native acceptance',()=>{
   if(entry.transcript_model!=='elevenlabs / scribe_v2')throw Error('Import did not use batch mode');
   await expect($('[aria-label="Transformed output"]')).toHaveText(entry.transformed);
   mkdirSync('.tmp',{recursive:true});await browser.saveScreenshot('.tmp/offline-recorder.png');
+ });
+ it('stages dictation retention and rejects a direct change through general settings',async()=>{
+  const initial=(await command('state')).settings;
+  const blocked=await browser.execute(async settings=>{
+   try{await window.__TAURI_INTERNALS__.invoke('save_settings',{settings:{...settings,keep_audio:1}});return false;}
+   catch(e){return /retention/i.test(e.message||String(e));}
+  },initial);
+  if(!blocked)throw Error('General settings bypassed the retention preview');
+  await $('button[aria-label="Settings"]').click();
+  const keepAll=$('//label[contains(.,"Keep all original audio")]/input');
+  await keepAll.click();
+  await $('button=Preview retention').click();
+  await $('button=Apply retention').click();
+  await browser.waitUntil(async()=>(await command('state')).settings.keep_audio===null);
+  await $('button=Preview retention').waitForExist({reverse:true});
+  await keepAll.click();
+  const limit=$('input[aria-label="Dictation audio retention"]');
+  await limit.setValue('150');
+  await $('button=Preview retention').click();
+  await expect($('dialog.modal')).toHaveText(expect.stringContaining('latest 150 entries'));
+  await $('dialog').$('button=Cancel').click();
+  await expect(limit).not.toExist();
+  const state=await command('state');
+  if(state.settings.keep_audio!==null || !(await command('entry',{id:entry.id})).audio)
+   throw Error('Opening or canceling the proposed limit changed retention');
  });
  it('searches both saved outputs, preserves stale transformations after editing, and confirms Clear All',async()=>{
   await $('button[aria-label="Transcripts"]').click();

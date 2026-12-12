@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
   import { meetings, captureStatus, type MonitorStatus } from '../../meetings/ipc';
   import { duration, message } from '../../ipc';
   import { notify } from '../../notifications';
@@ -65,23 +66,18 @@
   $effect(() => {
     if (discard && dialog && !dialog.open) dialog.showModal();
   });
+  let request = 0;
   async function read() {
+    const version = ++request;
     try {
-      captureStatus.set(await meetings.captureStatus());
+      const status = await meetings.captureStatus();
+      if (version === request) captureStatus.set(status);
     } catch (e) {
       error = message(e);
     }
   }
   async function preview() {
-    const wanted =
-      visible &&
-      windowVisible &&
-      !compact &&
-      !dictating &&
-      !busy &&
-      !completed &&
-      !$captureStatus?.id &&
-      (microphone || system);
+    const wanted = previewing;
     if (wanted) {
       monitorRequested = true;
       try {
@@ -128,31 +124,53 @@
       busy = false;
     }
   }
+  // Only a visible meter needs frequent updates. State transitions come from
+  // native events even when the window is hidden or showing a different view.
+  const capturing = $derived(!!$captureStatus?.active);
+  const previewing = $derived(
+    visible &&
+      windowVisible &&
+      !compact &&
+      !dictating &&
+      !busy &&
+      !completed &&
+      !$captureStatus?.id &&
+      (microphone || system),
+  );
+  let pending = false;
+  async function poll() {
+    if (pending) return;
+    pending = true;
+    try {
+      if (capturing) await read();
+      await preview();
+    } finally {
+      pending = false;
+    }
+  }
+  $effect(() => {
+    const interval = windowVisible && capturing ? (visible ? 50 : 500) : previewing ? 50 : 0;
+    if (!interval) {
+      if (monitorRequested) void preview();
+      return;
+    }
+    const timer = setInterval(poll, interval);
+    return () => clearInterval(timer);
+  });
   onMount(() => {
-    let pending = false,
-      disposed = false;
     const visibility = () => {
       windowVisible = !document.hidden;
+      if (windowVisible) void read();
     };
     visibility();
     document.addEventListener('visibilitychange', visibility);
-    const poll = async () => {
-      if (pending || disposed) return;
-      pending = true;
-      try {
-        await read();
-        if (!disposed) await preview();
-      } finally {
-        pending = false;
-      }
-    };
-    void poll();
-    const timer = setInterval(poll, 50);
+    const events = listen('meetings-changed', read);
+    void events.then(() => read());
     return () => {
-      disposed = true;
-      clearInterval(timer);
+      request++;
       document.removeEventListener('visibilitychange', visibility);
-      void meetings.monitor(null).catch(() => {});
+      void events.then((unlisten) => unlisten());
+      if (monitorRequested) void meetings.monitor(null).catch(() => {});
     };
   });
 </script>

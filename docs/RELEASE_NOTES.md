@@ -1,3 +1,11 @@
+# Safer audio retention and meeting edits
+
+- Preview how many recordings and audio files a new retention limit would remove. Apply the change only when you're ready. Dictation and Meetings have separate limits.
+- Re-import a meeting whose audio expired to restore the sound after confirmation. The audio counts as newly retained. Your transcript, edits, brief and meeting date stay in place, with no new transcription request.
+- If the clipboard is busy, use Copy on the recorder to get your saved text. Successful retries stay successful when older job history expires.
+- Editing a turn's wording preserves its speaker when you undo a merge. Saving a date alone keeps a newly generated meeting title.
+- Meeting processing resumes after a failed update. The recorder stops polling for meeting status while idle.
+
 # x-talk: audible failures, faster libraries, safer long recordings
 
 This release fixes long real-time recordings, makes failures audible when x-talk is in the tray, and tightens privacy and the release pipeline.

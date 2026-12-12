@@ -12,19 +12,14 @@
     type SettingsChange,
   } from '../settings';
   import { meetings } from '../meetings/ipc';
-  let meetingRetention = $state<number | null>(50);
+  import RetentionControl from './RetentionControl.svelte';
+  let meetingRetention = $state<number | null | undefined>(undefined);
   onMount(() => {
     void meetings
       .retention()
       .then((value) => (meetingRetention = value))
       .catch((e) => (error = message(e)));
   });
-  async function retainMeetings(value: number | null) {
-    await task(async () => {
-      await meetings.setRetention(value);
-      meetingRetention = value;
-    }, 'Meeting audio retention saved');
-  }
   import Icon from './Icon.svelte';
   import Updates from './Updates.svelte';
   import ShortcutEditor from './ShortcutEditor.svelte';
@@ -321,33 +316,7 @@
         </p>{/if}{#if snapshot.diagnostics.dropped_events}<p class="help">
           {snapshot.diagnostics.dropped_events} diagnostic events could not be written.
         </p>{/if}
-      <h2>Audio retention</h2>
-      <label class="check"
-        ><input
-          type="checkbox"
-          checked={settings.keep_audio === null}
-          onchange={(e) => {
-            const value = e.currentTarget.checked ? null : 100;
-            void change((s) => ({ ...s, keep_audio: value }));
-          }}
-        />Keep all original audio</label
-      >{#if settings.keep_audio !== null}<label
-          >Keep audio for the latest N entries<input
-            type="number"
-            value={settings.keep_audio}
-            min="1"
-            max="100000"
-            step="1"
-            required
-            onchange={(e) => {
-              const value = e.currentTarget.valueAsNumber;
-              void change((s) => ({ ...s, keep_audio: value }));
-            }}
-          /></label
-        >{/if}
-      <p class="help">
-        Older text remains in your library. Pending work keeps its audio until it completes or is discarded.
-      </p>
+      <RetentionControl value={settings.keep_audio} saved={refresh} />
     {:else if section === 'Meetings'}
       <label
         >Transcription provider<select aria-label="Meeting transcription provider"
@@ -358,31 +327,15 @@
         Speaker-labelled meeting transcripts use AssemblyAI. Meeting briefs use OpenAI Luna. Manage their keys
         in API Keys.
       </p>
-      <h2>Audio retention</h2>
-      <label class="check"
-        ><input
-          type="checkbox"
-          checked={meetingRetention === null}
-          disabled={saving > 0}
-          onchange={(e) => void retainMeetings(e.currentTarget.checked ? null : 50)}
-        />Keep all meeting audio</label
-      >
-      {#if meetingRetention !== null}<label
-          >Keep audio for the latest N meetings<input
-            aria-label="Meeting audio retention"
-            type="number"
-            min="1"
-            max="100000"
-            step="1"
-            value={meetingRetention}
-            disabled={saving > 0}
-            onchange={(e) => void retainMeetings(e.currentTarget.valueAsNumber)}
-          /></label
-        >{/if}
-      <p class="help">
-        Transcripts, speaker edits and briefs stay indefinitely. Pending work keeps its audio until it
-        completes. This setting is separate from dictation audio retention.
-      </p>
+      {#if meetingRetention !== undefined}
+        <RetentionControl
+          meetings
+          value={meetingRetention}
+          saved={async (value) => {
+            meetingRetention = value;
+          }}
+        />
+      {/if}
     {:else if section === 'Recording'}
       <label
         >Microphone<select
