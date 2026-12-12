@@ -151,6 +151,38 @@ pub async fn state(app: tauri::AppHandle) -> Result<State> {
 pub async fn capture_action(app: tauri::AppHandle, action: String) -> Result<()> {
     do_capture(&app, &action).await
 }
+// The shared controls lock also covers playback and meetings. Only coalesce
+// toggles against dictation commands, including time waiting for that lock.
+async fn capture_turn<'a>(
+    commands: &'a tokio::sync::Mutex<()>,
+    action: &str,
+) -> Option<tokio::sync::MutexGuard<'a, ()>> {
+    if action == "toggle" {
+        commands.try_lock().ok()
+    } else {
+        Some(commands.lock().await)
+    }
+}
+
+#[tokio::test]
+async fn overlapping_toggles_are_not_replayed_but_explicit_commands_wait() {
+    let commands = tokio::sync::Mutex::new(());
+    for action in ["start", "toggle", "stop", "cancel"] {
+        let first = capture_turn(&commands, action).await.unwrap();
+        assert!(capture_turn(&commands, "toggle").await.is_none());
+        let next = capture_turn(&commands, "stop");
+        tokio::pin!(next);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(5), &mut next)
+                .await
+                .is_err()
+        );
+        drop(first);
+        assert!(next.await.is_some());
+        assert!(capture_turn(&commands, "toggle").await.is_some());
+    }
+}
+
 pub async fn do_capture(app: &tauri::AppHandle, action: &str) -> Result<()> {
     if !["start", "toggle", "stop", "cancel"].contains(&action) {
         return Err(AppError::input("Invalid capture action."));
@@ -161,6 +193,13 @@ pub async fn do_capture(app: &tauri::AppHandle, action: &str) -> Result<()> {
         return Err(AppError::input(
             "Application is closing or installing an update.",
         ));
+    }
+    let turn = capture_turn(&service.capture_commands, action).await;
+    if turn.is_none()
+        || (action == "toggle" && service.capture.state.lock().is_ok_and(|s| s.finalizing))
+    {
+        tracing::info!("capture_toggle_ignored_busy");
+        return Ok(());
     }
     let _controls = service.controls.lock().await;
     tracing::info!(action, "capture_controls_acquired");
