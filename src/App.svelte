@@ -129,14 +129,14 @@
   function refreshProgress() {
     return readUpdates(false);
   }
-  async function run(work: () => Promise<unknown>, success = '') {
+  async function run(work: () => Promise<unknown>, success = '', reload = true) {
     error = '';
     notice = '';
     busy = true;
     try {
       await work();
       notice = success;
-      await refresh();
+      if (reload) await refresh();
       return true;
     } catch (e) {
       error = message(e);
@@ -147,7 +147,8 @@
   }
   async function copyOutput(id: string, kind: string) {
     const job = latestJob;
-    const ok = await run(() => api.copy(id, kind), 'Copied');
+    // Copy only touches the clipboard. Avoid reloading devices and credentials.
+    const ok = await run(() => api.copy(id, kind), 'Copied', false);
     if (
       ok &&
       job?.entry_id === id &&
@@ -404,6 +405,11 @@
           >
         </div>
       {/if}
+    {/if}
+    {#if snapshot?.capture.active && snapshot.capture.mic_quiet && !snapshot.capture.finalizing}
+      <div class="banner error mic-warning" role="alert">
+        {compact ? 'No mic signal. Check mute.' : 'No microphone signal. Check mute or the selected input. Recording continues.'}
+      </div>
     {/if}
     {#if snapshot?.capture.error}<div class="banner error" role="alert">
         {snapshot.capture.error.message}

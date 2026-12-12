@@ -84,7 +84,7 @@
   </section>
   {#if live}<p class="help live-preview-note" role="status">{finalizing?'Confirming final text…':live.error?live.error.message:live.status==='connecting'?'Connecting to ElevenLabs… Audio is being recorded locally.':'Live preview · Text is finalized after Stop.'}</p>{/if}
   {#if stacked}
-   <section transition:fade={{duration:prefersReducedMotion.current?0:550}} class="output-card transformed-card" class:card-front={front==='transformed'} class:card-rear={transformedRear} aria-label="Transformed output card">
+   <section transition:fade={{duration:prefersReducedMotion.current?0:160}} class="output-card transformed-card" class:card-front={front==='transformed'} class:card-rear={transformedRear} aria-label="Transformed output card">
     <button bind:this={transformedBox} class="card-reveal card-action" aria-label={transformedRear?'Show transformed output':'Copy transformed output'} onclick={()=>transformedRear?show('transformed'):copyCard('transformed')}></button>
     <div class="text-heading"><h2><Icon name="spark" size={15}/>Transformed{#if latest?.transformation_ms!=null}<span class="output-timing" title="Transformation processing time">– {elapsedTime(latest.transformation_ms)}</span>{/if}{#if latest?.transformed_revision!==latest?.transcript_revision}<span class="badge">Out of date</span>{/if}</h2>{#if transformedRear}<span class="card-hint">Click to view <Icon name="arrow" size={12}/></span>{:else}<span class="card-copy-hint" aria-hidden="true"><Icon name={copied===`${latest?.id}:transformed`?'check':'copy'} size={17}/></span>{/if}</div>
     <div class="output home-output" aria-label="Transformed output" inert={transformedRear} use:tailText={latest?.transformed??''}></div>

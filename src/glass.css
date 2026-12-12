@@ -61,9 +61,9 @@
 .compact .record-timer{font-size:15px}
 .star-art{display:grid}
 .home-output>span{grid-area:1/1;min-width:0}
-.home-outputs .home-output{opacity:1;transition:opacity .4s ease}
+.home-outputs .home-output{opacity:1;transition:opacity .16s ease}
 .home-outputs .card-rear .home-output{visibility:visible;opacity:0}
-.home-outputs .output-card{transition:transform .55s cubic-bezier(.22,.68,.25,1),box-shadow .55s ease}
+.home-outputs .output-card{transition:transform .2s cubic-bezier(.22,.68,.25,1),box-shadow .2s ease}
 .home-outputs .transformed-card{animation:none}
 @media(max-width:700px){.home-outputs{padding:0 16px 42px 0}}
 @media(prefers-reduced-motion:reduce){.glyph-layer,.home-outputs .output-card,.home-outputs .home-output{transition:none}}

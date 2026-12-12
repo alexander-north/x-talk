@@ -35,7 +35,12 @@ describe('Lightweight recording progress',()=>{
    const p=await command('progress');return p.latest?.transformed==='Acceptance transformed output.';
   },{timeout:10000});
   await expect($('[aria-label="Transformed output"]')).toHaveText('Acceptance transformed output.');
-  await browser.pause(200);
+  await browser.pause(300);
+  const visible=await browser.execute(()=> {
+   const card=document.querySelector('.transformed-card.card-front');
+   return card && Number(getComputedStyle(card).opacity)===1;
+  });
+  if(!visible)throw Error('Cleaned text should be fully visible within 300 ms');
   if(reads('metadata')!==metadataBefore)throw Error('Hot path requested heavyweight metadata');
   if(reads('progress')===0)throw Error('Progress instrumentation is unavailable');
   const p=await command('progress');

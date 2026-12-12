@@ -29,13 +29,21 @@ describe('Native event sound integration',()=>{
   await browser.pause(200);await command('capture_action',{action:'cancel'});await browser.pause(500);
   if(played().length!==before+6)throw Error('Disabled capture cue or rejected preview played');
  });
- it('does not announce an old transformation after a new recording and cancel',async()=>{
+ it('blocks overlapping capture until processing completes and cancels a fresh capture cleanly',async()=>{
   await configure(true);const before=played().length;
   await command('capture_action',{action:'start'});await browser.pause(450);
   await command('capture_action',{action:'stop'});
+  const blocked=await browser.execute(async()=>{
+   try{await window.__TAURI_INTERNALS__.invoke('capture_action',{action:'start'});return false;}
+   catch(e){return /current operation/.test(e.message||String(e));}
+  });
+  if(!blocked)throw Error('Recording overlapped processing');
+  await finished();
+  await browser.waitUntil(()=>played().slice(before).some(e=>e.event==='transformed'));
+  const fresh=played().length;
   await command('capture_action',{action:'start'});await browser.pause(300);
-  await command('capture_action',{action:'cancel'});await finished();await browser.pause(700);
-  if(played().slice(before).some(e=>e.event==='transformed'))throw Error('Superseded completion sound played');
+  await command('capture_action',{action:'cancel'});await browser.pause(700);
+  if(played().slice(fresh).some(e=>e.event==='transformed'))throw Error('Superseded completion sound played');
   if(!(await command('history',{offset:0})).some(e=>e.transformed))throw Error('Sound suppression lost processing results');
  });
 });

@@ -23,7 +23,7 @@ You'll need an API key from a supported provider. There's no x-talk account or a
 3. Press **Ctrl+Alt+Space**, talk, and press it again to stop. The microphone button works too.
 4. Paste! With automatic copying enabled, your transcript goes straight to the clipboard. You can also copy it from the app.
 
-For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**. If the clipboard is busy, use the Copy button in the warning to copy the saved result without another provider request.
+For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**. With automatic copying on, a completion sound confirms each successful copy. A failed copy plays the error sound instead. If the clipboard is busy, use the Copy button in the warning to copy the saved result without another provider request.
 
 **Ctrl+Alt+Escape** cancels. Canceling a recording discards it; canceling processing keeps saved audio and text. Requests already sent to a provider may still incur charges.
 
@@ -45,7 +45,7 @@ Tested on Windows 10 Pro x64; Windows 11 hasn't had a separate hardware acceptan
 
 Closing the window keeps x-talk in the tray. Use **Quit** to exit, or change that behavior in **Settings → General**. Updates live there too. Versions before 1.5 need one manual upgrade; in-app downloads require public GitHub releases.
 
-If the start sound sneaks into your recording, try headphones or turn that cue off in **Delivery and Sounds**. There's no echo cancellation yet.
+If x-talk detects no microphone signal for about five seconds, it warns you in the app and tray and plays one short sound. Recording continues and the warning clears when sound returns. Headphones help keep the start and warning sounds out of your recording. **Delivery and Sounds** controls both cues.
 
 ## Your keys, your data
 

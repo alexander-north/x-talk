@@ -92,6 +92,7 @@ impl CaptureFeedback for DesktopFeedback {
         if let Some(s) = self.app.try_state::<AppState>() {
             if let Ok(mut state) = s.capture.state.lock() {
                 state.finalizing = true;
+                state.mic_quiet = false;
             }
         }
         changed(&self.app);
@@ -109,14 +110,31 @@ impl CaptureFeedback for DesktopFeedback {
             } else if !s.shutting_down.load(Ordering::Acquire)
                 && !s.meeting_active.load(Ordering::Acquire)
             {
-                s.cues.submit(e, false, None);
+                match e {
+                    "mic_restored" => {}
+                    "interrupted" => {
+                        s.cues.submit("failed", false, s.cues.context());
+                    }
+                    _ => {
+                        s.cues.submit(e, false, None);
+                    }
+                }
             }
         }
         let meeting = self
             .app
             .try_state::<AppState>()
             .is_some_and(|s| s.meeting_active.load(Ordering::Acquire));
-        recording_indicator(&self.app, e == "started", meeting);
+        recording_indicator(
+            &self.app,
+            matches!(e, "started" | "mic_quiet" | "mic_restored"),
+            meeting,
+        );
+        if e == "interrupted" {
+            if let Some(tray) = self.app.tray_by_id("main") {
+                let _ = tray.set_tooltip(Some("x-talk - Recording interrupted. Open for details."));
+            }
+        }
     }
     fn queued(&self) {
         self.wake.notify_one();
@@ -126,6 +144,10 @@ struct DesktopClipboard(tauri::AppHandle);
 #[async_trait::async_trait]
 impl ClipboardWriter for DesktopClipboard {
     async fn copy(&self, text: &str) -> Result<()> {
+        #[cfg(feature = "test-providers")]
+        if crate::test_support::feedback_fixture() && text == "Acceptance transformed output." {
+            return Err(AppError::input("Simulated clipboard contention."));
+        }
         for _ in 0..4 {
             if self.0.clipboard().write_text(text).is_ok() {
                 return Ok(());
@@ -149,6 +171,15 @@ pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeti
     let active = dictation || meeting;
     let label = if meeting {
         "Recording meeting"
+    } else if dictation
+        && app.try_state::<AppState>().is_some_and(|s| {
+            s.capture
+                .state
+                .lock()
+                .is_ok_and(|capture| capture.mic_quiet)
+        })
+    {
+        "Recording - No microphone signal. Check mute and input device."
     } else if dictation {
         "Recording"
     } else {

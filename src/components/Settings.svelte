@@ -660,9 +660,10 @@
       </p>
       <h2>Event sounds</h2>
       <p class="hint">
-        Completion sounds wait their turn and stay silent while recording. With speakers, the start sound may
-        be picked up by your microphone; turn off Recording started or use headphones to avoid this. No speech
-        is muted or trimmed.
+        With automatic copying, each successful copy plays its completion sound. Failed copies use
+        Something went wrong. Manual-only jobs still play their completion sounds.
+        About five seconds without microphone signal triggers one warning per quiet stretch using
+        Something went wrong. Recording continues. Headphones help keep the start and warning sounds out of recordings.
       </p>
       {#each [['started', 'Recording started'], ['stopped', 'Recording stopped'], ['canceled', 'Recording canceled'], ['transcribed', 'Transcription completed'], ['transformed', 'Transformation completed'], ['failed', 'Something went wrong']] as [event, label]}<div
           class="sound-option"
