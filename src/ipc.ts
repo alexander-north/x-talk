@@ -1,6 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { AppState, Progress, Entry, Settings, Transformation, RecordingQuery, RecordingPage, Playback } from './types';
+export interface RetentionPreview { files:number; recordings:number; protected:number; token:string }
 export const api = {
+ retention:(meetings:boolean,count:number|null,confirmation:string|null=null)=>
+   invoke<RetentionPreview>('audio_retention',{meetings,count,confirmation}),
  updateStatus: () => invoke<import('./types').UpdateStatus>('update_status'),
  checkUpdate: () => invoke<import('./types').UpdateStatus>('check_update'),
  installUpdate: () => invoke<void>('install_update', {confirmed:true}),

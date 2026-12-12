@@ -90,6 +90,7 @@ pub struct BriefContent {
 pub enum Stage {
     #[default]
     Queued,
+    RestorePending,
     Importing,
     Extracting,
     Converting,
@@ -214,7 +215,19 @@ impl MeetingDate {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RestoreOffer {
+    pub target: String,
+    pub title: String,
+    pub audio: Audio,
+    pub hash: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Meeting {
+    #[serde(default)]
+    pub restore: Option<RestoreOffer>,
+    #[serde(default)]
+    pub restored_at: Option<String>,
     pub id: String,
     pub title: String,
     pub manual_title: bool,
@@ -296,6 +309,8 @@ impl Meeting {
             id: id(),
             title,
             manual_title: false,
+            restore: None,
+            restored_at: None,
             call_at: added_at.clone(),
             meeting_date: None,
             added_at,
@@ -311,6 +326,19 @@ impl Meeting {
             capture_warning: None,
             attempt: Attempt::queued(false),
         }
+    }
+    pub fn update_metadata(&mut self, title: Option<&str>, date: Option<&str>) -> Result<()> {
+        if title.is_some_and(|t| t.trim().is_empty() || t.len() > 500) {
+            return Err(AppError::input("Enter a valid meeting title."));
+        }
+        if let Some(date) = date {
+            self.set_date(date)?;
+        }
+        if let Some(title) = title {
+            self.title = title.trim().into();
+            self.manual_title = true;
+        }
+        Ok(())
     }
     pub fn set_date(&mut self, value: &str) -> Result<()> {
         if self

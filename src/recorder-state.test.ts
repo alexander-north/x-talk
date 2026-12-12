@@ -9,6 +9,10 @@ describe('recorder lifecycle',()=>{
   expect(recorderPhase(false,[],'importing',false)).toBe('transcribing');
   expect(recorderPhase(true,[],null,true)).toBe('recording');
  });
+ it('does not celebrate when automatic delivery failed',()=>{
+  const failed={...job('complete','complete'),delivery:'copy_failed'};
+  expect(newCompletion(new Map([['a','running']]),[failed])).toBeNull();
+ });
  it('celebrates only a newly completed operation, not saved history or an intermediate transcript',()=>{
   expect(newCompletion(new Map(),[job('complete','complete')])).toBeNull();
   expect(newCompletion(new Map([['a','running']]),[job('running','transforming')])).toBeNull();

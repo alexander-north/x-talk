@@ -615,6 +615,41 @@ pub async fn copy_text(
     ))
 }
 #[tauri::command]
+pub async fn audio_retention(
+    app: tauri::AppHandle,
+    meetings: bool,
+    count: Option<u32>,
+    confirmation: Option<String>,
+) -> Result<RetentionPreview> {
+    let apply = confirmation.is_some();
+    let handle = app.clone();
+    let preview = blocking(move || {
+        let state = handle.state::<AppState>();
+        let _gate = state
+            .gate
+            .lock()
+            .map_err(|_| AppError::input("Application busy."))?;
+        if state.shutting_down.load(Ordering::Acquire) {
+            return Err(AppError::input("Application is closing."));
+        }
+        if meetings {
+            state.meetings.change_retention(count, confirmation)
+        } else {
+            state.store.change_retention(count, confirmation)
+        }
+    })
+    .await?;
+    if apply {
+        if meetings {
+            crate::meetings::commands::changed(&app);
+        } else {
+            crate::app::configuration_changed(&app);
+        }
+    }
+    Ok(preview)
+}
+
+#[tauri::command]
 pub async fn save_settings(app: tauri::AppHandle, settings: Settings) -> Result<Settings> {
     blocking(move || {
         let s = app.state::<AppState>();
@@ -631,6 +666,11 @@ pub async fn save_settings(app: tauri::AppHandle, settings: Settings) -> Result<
         let old = s.store.settings()?;
         if old.revision != settings.revision {
             return Err(AppError::input("Settings changed. Reload before saving."));
+        }
+        if settings.keep_audio != old.keep_audio {
+            return Err(AppError::input(
+                "Preview the audio retention change in Settings first.",
+            ));
         }
         if settings.preset_id != old.preset_id {
             return Err(AppError::input(

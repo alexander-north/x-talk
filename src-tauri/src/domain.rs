@@ -1,5 +1,47 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+/// A preview is valid only for the same library, limit and set of unprotected assets.
+#[derive(Serialize)]
+pub struct RetentionPreview {
+    pub recordings: usize,
+    pub files: usize,
+    pub protected: usize,
+    pub token: String,
+}
+
+impl RetentionPreview {
+    pub fn new(
+        library: &str,
+        limit: Option<u32>,
+        assets: &mut [(String, usize)],
+        protected: usize,
+    ) -> Result<Self> {
+        use sha2::{Digest, Sha256};
+        if limit.is_some_and(|n| !(1..=100_000).contains(&n)) {
+            return Err(AppError::input("Choose a limit from 1 to 100000."));
+        }
+        assets.sort_unstable();
+        let token = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(library, limit, &assets, protected))?)
+        );
+        Ok(Self {
+            recordings: assets.len(),
+            files: assets.iter().map(|(_, n)| n).sum(),
+            protected,
+            token,
+        })
+    }
+    pub fn verify(&self, token: &str) -> Result<()> {
+        if self.token != token {
+            return Err(AppError::input(
+                "The audio library changed. Preview the new limit again.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub const CAPACITY: usize = 20;
 pub const MAX_SECONDS: f64 = 3600.0;
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -489,6 +531,8 @@ pub struct Job {
     pub remote_id: Option<String>,
     pub error: Option<AppError>,
     pub delivery: String,
+    #[serde(default)]
+    pub delivery_kind: Option<String>,
     pub eligible: bool,
 }
 /// Lightweight job status for frequent UI refreshes. Deserializing it directly from a stored job
@@ -504,6 +548,8 @@ pub struct JobView {
     pub remote_id: Option<String>,
     pub error: Option<AppError>,
     pub delivery: String,
+    #[serde(default)]
+    pub delivery_kind: Option<String>,
     pub eligible: bool,
 }
 impl From<Job> for JobView {
@@ -518,6 +564,7 @@ impl From<Job> for JobView {
             remote_id: j.remote_id,
             error: j.error,
             delivery: j.delivery,
+            delivery_kind: j.delivery_kind,
             eligible: j.eligible,
         }
     }
@@ -553,6 +600,7 @@ impl Job {
             remote_id: None,
             error: None,
             delivery: "pending".into(),
+            delivery_kind: None,
             eligible,
         }
     }

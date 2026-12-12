@@ -42,8 +42,9 @@ export const config = {
   const { browser }=await import('@wdio/globals');
   await browser.waitUntil(()=>browser.execute(()=>typeof window.__TAURI_INTERNALS__?.invoke==='function'),
    {timeout:15000,timeoutMsg:'Native bridge did not initialize'});
+  const s=await browser.execute(()=>window.__TAURI_INTERNALS__.invoke('state'));
+  process.env.XTALK_DIALOG_PID=String(s.diagnostics.pid);
   if(isolated) {
-   const s=await browser.execute(()=>window.__TAURI_INTERNALS__.invoke('state'));
    if(s.test_providers!==true)throw new Error('Refusing to run Stop tests against a non-test application');
   }
  },
