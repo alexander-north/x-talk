@@ -11,6 +11,21 @@ pub fn enabled() -> bool {
     std::env::var("XTALK_TEST_PROVIDERS").as_deref() == Ok("1")
         && std::env::var_os("XTALK_TEST_DATA_DIR").is_some()
 }
+/// A dedicated acceptance run uses the real capture clock and writer, but
+/// substitutes silence followed by a tone and rejects only the final auto-copy.
+pub fn feedback_fixture() -> bool {
+    enabled() && std::env::var("XTALK_TEST_FEEDBACK").as_deref() == Ok("1")
+}
+
+pub fn feedback_frame(frame: u64, rate: u32) -> [f32; 2] {
+    let sample = if frame < 7 * u64::from(rate) {
+        0.
+    } else {
+        (frame as f32 * 440. * std::f32::consts::TAU / rate as f32).sin() * 0.1
+    };
+    [sample; 2]
+}
+
 pub struct TestProviders;
 #[async_trait]
 impl crate::meetings::providers::MeetingProvider for TestProviders {

@@ -1,3 +1,4 @@
+mod signal;
 use crate::realtime::{LivePreview, LiveSession, StreamingProvider};
 use crate::{domain::*, storage::Store};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -22,6 +23,7 @@ pub struct CaptureState {
     pub live: Option<LivePreview>,
     pub finalizing: bool,
     pub active: bool,
+    pub mic_quiet: bool,
     pub started: Option<String>,
     pub error: Option<AppError>,
 }
@@ -52,6 +54,8 @@ pub struct Capture {
     pub state: Arc<std::sync::Mutex<CaptureState>>,
 }
 struct Session {
+    signal: Arc<AtomicBool>,
+    watch: signal::Watch,
     realtime: Option<LiveSession>,
     stream: Option<cpal::Stream>,
     samples: Arc<AtomicU64>,
@@ -172,6 +176,7 @@ impl Capture {
                             if let Ok(mut state) = shared.lock() {
                                 state.active = session.is_some();
                                 if !state.active {
+                                    state.mic_quiet = false;
                                     state.started = None;
                                     state.live = None;
                                     state.finalizing = false;
@@ -210,12 +215,25 @@ impl Capture {
                             let result = finish(&store, s, false, feedback.as_ref());
                             if let Ok(mut state) = shared.lock() {
                                 state.active = false;
+                                state.mic_quiet = false;
                                 state.started = None;
                                 state.live = None;
                                 state.finalizing = false;
-                                state.error = result.err();
+                                state.error = result.as_ref().err().cloned();
                             }
                             feedback.event("idle");
+                            if result.is_err() {
+                                feedback.event("interrupted");
+                            }
+                            feedback.changed();
+                        }
+                    } else if let Some(s) = &mut session {
+                        let signal = s.signal.swap(false, Ordering::Relaxed);
+                        if let Some(quiet) = s.watch.update(Instant::now(), signal) {
+                            if let Ok(mut state) = shared.lock() {
+                                state.mic_quiet = quiet;
+                            }
+                            feedback.event(if quiet { "mic_quiet" } else { "mic_restored" });
                             feedback.changed();
                         }
                     }
@@ -485,6 +503,11 @@ fn start(
         let stop = done.clone();
         let error = fault.clone();
         let mut analyzer = crate::spectrum::Spectrum::new(config.sample_rate(), config.channels());
+        let signal = Arc::new(AtomicBool::new(false));
+        let activity = signal.clone();
+        let mut meter = signal::Meter::new(config.sample_rate());
+        #[cfg(feature = "test-providers")]
+        let fixture = crate::test_support::feedback_fixture().then_some(config.sample_rate());
         let writer_id = id.clone();
         let handle = std::thread::Builder::new()
             .name("wav-writer".into())
@@ -501,6 +524,16 @@ fn start(
                     let stopping = stop.load(Ordering::Acquire);
                     let drain = Instant::now();
                     while let Some(frame) = queue.pop() {
+                        #[cfg(feature = "test-providers")]
+                        let frame = match fixture {
+                            Some(rate) => {
+                                crate::test_support::feedback_frame(count / channels as u64, rate)
+                            }
+                            None => frame,
+                        };
+                        if meter.push(frame) {
+                            activity.store(true, Ordering::Relaxed);
+                        }
                         for &v in &frame[..channels] {
                             writer.write_sample(v).map_err(|e| failure("write", e))?;
                             count += 1;
@@ -538,7 +571,7 @@ fn start(
                         result.map_err(|e| failure("checkpoint", e))?;
                         last = Instant::now();
                     }
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::park_timeout(Duration::from_millis(5));
                 }
                 if let Some(feed) = audio_feed.as_mut() {
                     feed.flush();
@@ -554,6 +587,8 @@ fn start(
                 Ok(count)
             })?;
         let mut s = Session {
+            signal,
+            watch: signal::Watch::new(Instant::now()),
             realtime: live,
             stream: Some(stream),
             samples,
@@ -585,6 +620,7 @@ fn start(
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+        s.watch = signal::Watch::new(Instant::now());
         Ok(s)
     })();
     if result.is_err() {
@@ -653,13 +689,15 @@ fn finish(
     drop(s.stream.take());
     let stopped = Instant::now();
     tracing::info!(capture_id = s.journal.id, "capture_stream_stop_completed");
-    if !cancel {
-        feedback.event("stopped");
-        if s.realtime.is_some() {
-            feedback.finalizing();
-        }
-    }
+    // Drain the final frames immediately, in parallel with Stop feedback.
     s.done.store(true, Ordering::Release);
+    if let Some(writer) = &s.writer {
+        writer.thread().unpark();
+    }
+    if !cancel {
+        feedback.finalizing();
+        feedback.event("stopped");
+    }
     tracing::info!(capture_id = s.journal.id, "capture_writer_join_started");
     let written = s
         .writer
@@ -1297,6 +1335,8 @@ mod recovery_tests {
         drop(file);
         repair_wav(&path, j.channels).unwrap();
         Session {
+            signal: Arc::new(AtomicBool::new(false)),
+            watch: signal::Watch::new(Instant::now()),
             realtime: None,
             stream: None,
             samples: Arc::new(AtomicU64::new(count)),

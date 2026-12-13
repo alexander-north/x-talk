@@ -148,54 +148,20 @@ impl MediaProcessor for Ffmpeg {
                 "Audio source exceeds the 1 GiB import limit.",
             ));
         }
-        self.inspect(path).await
+        self.inspect_media(path, bytes).await
     }
     async fn inspect(&self, path: &Path) -> Result<AudioInfo> {
-        let bytes = tokio::fs::metadata(path).await?.len();
-        let args = vec![
-            "-v".into(),
-            "error".into(),
-            "-protocol_whitelist".into(),
-            "file,pipe".into(),
-            "-show_streams".into(),
-            "-show_format".into(),
-            "-of".into(),
-            "json".into(),
-            path.as_os_str().into(),
-        ];
-        let data = self
-            .run(&self.ffprobe, &args, Duration::from_secs(30))
-            .await?;
-        let p: Probe = serde_json::from_slice(&data)?;
-        if p.streams.len() != 1
-            || p.streams[0].codec_type.as_deref() != Some("audio")
-            || !matches!(p.streams[0].channels, Some(1 | 2))
-        {
-            return Err(AppError::input(
-                "Select audio-only media with one stream and at most two channels.",
-            ));
+        // Live dictation already has its transcript. Inspect our own float
+        // WAV directly instead of starting FFprobe on the Stop path.
+        let source = path.to_owned();
+        let info = tokio::task::spawn_blocking(move || inspect_capture(&source))
+            .await
+            .map_err(|_| AppError::new("media", "worker", "Recording inspection stopped."))??;
+        if let Some(info) = info {
+            return Ok(info);
         }
-        let format = p.format.format_name.unwrap_or_default();
-        if !format
-            .split(',')
-            .any(|f| ["wav", "mp3", "mov", "m4a", "aac", "flac"].contains(&f))
-        {
-            return Err(AppError::input(
-                "Supported audio formats: WAV, MP3, M4A/AAC and FLAC.",
-            ));
-        }
-        let duration = p
-            .format
-            .duration
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|n| n.is_finite() && *n > 0.)
-            .ok_or_else(|| AppError::input("Audio duration could not be measured."))?;
-        if duration > MAX_SECONDS + 0.001 {
-            return Err(AppError::input(
-                "Original audio exceeds the 60 minute limit.",
-            ));
-        }
-        Ok(AudioInfo { duration, bytes })
+        self.inspect_media(path, tokio::fs::metadata(path).await?.len())
+            .await
     }
     async fn prepare(&self, path: &Path, dir: &Path, s: &Snapshot) -> Result<PreparedAudio> {
         tokio::fs::create_dir_all(dir).await?;
@@ -318,20 +284,122 @@ impl MediaProcessor for Ffmpeg {
         })
     }
 }
+impl Ffmpeg {
+    async fn inspect_media(&self, path: &Path, bytes: u64) -> Result<AudioInfo> {
+        let args = vec![
+            "-v".into(),
+            "error".into(),
+            "-protocol_whitelist".into(),
+            "file,pipe".into(),
+            "-show_streams".into(),
+            "-show_format".into(),
+            "-of".into(),
+            "json".into(),
+            path.as_os_str().into(),
+        ];
+        let data = self
+            .run(&self.ffprobe, &args, Duration::from_secs(30))
+            .await?;
+        let p: Probe = serde_json::from_slice(&data)?;
+        if p.streams.len() != 1
+            || p.streams[0].codec_type.as_deref() != Some("audio")
+            || !matches!(p.streams[0].channels, Some(1 | 2))
+        {
+            return Err(AppError::input(
+                "Select audio-only media with one stream and at most two channels.",
+            ));
+        }
+        let format = p.format.format_name.unwrap_or_default();
+        if !format
+            .split(',')
+            .any(|f| ["wav", "mp3", "mov", "m4a", "aac", "flac"].contains(&f))
+        {
+            return Err(AppError::input(
+                "Supported audio formats: WAV, MP3, M4A/AAC and FLAC.",
+            ));
+        }
+        let duration = p
+            .format
+            .duration
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|n| n.is_finite() && *n > 0.)
+            .ok_or_else(|| AppError::input("Audio duration could not be measured."))?;
+        if duration > MAX_SECONDS + 0.001 {
+            return Err(AppError::input(
+                "Original audio exceeds the 60 minute limit.",
+            ));
+        }
+        Ok(AudioInfo { duration, bytes })
+    }
+}
+/// Only the native, uncompressed recording layout takes this path. Imports
+/// still use FFprobe for stream counts, codec, container and duration.
+fn inspect_capture(path: &Path) -> Result<Option<AudioInfo>> {
+    use std::io::Seek;
+    let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+    let bytes = file.get_ref().metadata()?.len();
+    let (spec, frames) = {
+        let Ok(wav) = hound::WavReader::new(&mut file) else {
+            return Ok(None);
+        };
+        (wav.spec(), wav.duration())
+    };
+    if spec.sample_format != hound::SampleFormat::Float
+        || spec.bits_per_sample != 32
+        || !matches!(spec.channels, 1 | 2)
+        || !(1..=96000).contains(&spec.sample_rate)
+    {
+        return Ok(None);
+    }
+    let data_bytes = u64::from(frames) * u64::from(spec.channels) * 4;
+    if frames == 0
+        || frames > spec.sample_rate * 3600
+        || file.stream_position()? + data_bytes != bytes
+    {
+        return Err(AppError::input(
+            "Recording is empty, incomplete or longer than 60 minutes.",
+        ));
+    }
+    Ok(Some(AudioInfo {
+        duration: f64::from(frames) / f64::from(spec.sample_rate),
+        bytes,
+    }))
+}
+
 pub fn validate_pcm(path: &Path) -> Result<()> {
-    let reader =
-        hound::WavReader::open(path).map_err(|_| AppError::input("Decoded audio is invalid."))?;
-    let spec = reader.spec();
-    let duration = reader.duration() as f64 / spec.sample_rate as f64;
-    if duration > MAX_SECONDS + 0.001 {
+    use std::io::Read;
+    let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+    let (spec, samples) = {
+        let wav = hound::WavReader::new(&mut file)
+            .map_err(|_| AppError::input("Decoded audio is invalid."))?;
+        (wav.spec(), wav.len())
+    };
+    if spec.sample_format != hound::SampleFormat::Int
+        || spec.bits_per_sample != 16
+        || spec.channels != 1
+        || spec.sample_rate != 24000
+    {
+        return Err(AppError::input("Unexpected decoded audio format."));
+    }
+    if f64::from(samples) / f64::from(spec.sample_rate) > MAX_SECONDS + 0.001 {
         return Err(AppError::input("Decoded original exceeds 60 minutes."));
     }
-    let mut peak = 0u16;
-    for sample in reader.into_samples::<i16>() {
-        let s = sample.map_err(|_| AppError::input("Decoded audio is corrupt."))?;
-        peak = peak.max(s.unsigned_abs());
+    // All bit patterns are valid PCM16. Once the signal threshold is
+    // reached, keep reading in blocks to catch truncated or unreadable tails.
+    let mut remaining = u64::from(samples) * 2;
+    let mut buffer = [0u8; 32768];
+    let mut signal = false;
+    while remaining > 0 {
+        let n = remaining.min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..n])
+            .map_err(|_| AppError::input("Decoded audio is corrupt."))?;
+        remaining -= n as u64;
+        signal = signal
+            || buffer[..n]
+                .chunks_exact(2)
+                .any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() >= 2);
     }
-    if peak < 2 {
+    if !signal {
         return Err(AppError::new(
             "preparing",
             "no_speech",

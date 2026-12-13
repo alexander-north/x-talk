@@ -60,6 +60,32 @@ describe('Warm glass recorder and serial processing',()=>{
   }
   await browser.saveScreenshot('.tmp/glass/idle.png');
  });
+ it('trails a bounded set of stars for the mouse only and goes idle on its own',async()=>{
+  const result=await browser.execute(()=>{
+   const target=document.querySelector('.app');
+   const trail=()=>[...target.querySelectorAll('.pointer-sparkle')];
+   const active=()=>trail().filter(s=>s.getAnimations().length);
+   const sweep=(pointerType,buttons)=>{
+    for(let i=0;i<36;i++)target.dispatchEvent(new PointerEvent('pointermove',{
+     pointerType,buttons,clientX:110+i*16,clientY:260+Math.sin(i*.23)*28
+    }));
+   };
+   target.dispatchEvent(new PointerEvent('pointerleave'));
+   sweep('touch',0);
+   sweep('mouse',1);
+   const ignored=active().length===0;
+   sweep('mouse',0);
+   const stars=active();
+   return {ignored,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
+    count:trail().length,active:stars.length,
+    decorative:stars.every(s=>getComputedStyle(s).pointerEvents==='none'&&s.getAttribute('aria-hidden')==='true')};
+  });
+  if(!result.ignored||!result.decorative||result.count>12)throw Error('Pointer trail must stay bounded and decorative');
+  if(result.reduced?result.active!==0:result.active===0)throw Error('Unexpected mouse effect '+JSON.stringify(result));
+  await browser.pause(500);
+  if(!await browser.execute(()=>[...document.querySelectorAll('.pointer-sparkle')].every(s=>
+   !s.getAnimations().length && Number(getComputedStyle(s).opacity)===0)))throw Error('Mouse trail stayed active after the pointer stopped');
+ });
  it('imports into a locked transcription state and preserves audio on cancellation',async()=>{
   const entry=await importRecording(false);
   await expect($('.glass-orb')).toBeDisabled();

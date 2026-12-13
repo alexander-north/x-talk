@@ -53,6 +53,11 @@ impl Schedule {
         } else if matches!(event, "started" | "stopped" | "canceled") {
             self.recording = event == "started";
             self.interrupt();
+        } else if event == "mic_quiet" {
+            // The sole in-recording warning. Stop and Cancel still interrupt it.
+            if !self.recording {
+                return false;
+            }
         } else if self.recording || context != Some(self.epoch) {
             return false;
         }
@@ -215,7 +220,7 @@ fn enabled(s: &Sounds, event: &str) -> bool {
         "canceled" => s.canceled,
         "transcribed" => s.transcribed,
         "transformed" => s.transformed,
-        "failed" => s.failed,
+        "failed" | "mic_quiet" => s.failed,
         _ => false,
     }
 }
@@ -226,7 +231,7 @@ fn duration(event: &str) -> Duration {
         "canceled" => 320,
         "transcribed" => 440,
         "transformed" => 350,
-        "failed" => 300,
+        "failed" | "mic_quiet" => 300,
         _ => 0,
     })
 }
@@ -348,6 +353,24 @@ mod tests {
             "failed"
         ));
     }
+    #[test]
+    fn microphone_warning_is_recording_only_and_cannot_leak_past_stop() {
+        let mut s = Schedule::default();
+        let t = Instant::now();
+        assert!(!s.enqueue("mic_quiet", false, None, t));
+        s.begin_capture();
+        assert!(s.enqueue("mic_quiet", false, None, t));
+        assert!(s.recording);
+        assert!(!s.enqueue("transcribed", false, None, t));
+        assert!(s.enqueue("stopped", false, None, t));
+        assert_eq!(s.next(t).unwrap().event, "stopped");
+        assert!(s.next(t).is_none());
+        let mut sounds = Settings::default().sounds;
+        assert!(enabled(&sounds, "mic_quiet"));
+        sounds.failed = false;
+        assert!(!enabled(&sounds, "mic_quiet"));
+    }
+
     #[test]
     fn timing_matches_embedded_audio() {
         for event in [

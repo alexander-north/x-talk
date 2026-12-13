@@ -1,3 +1,11 @@
+# Dictation feedback and responsiveness
+
+- The silver-blue heart turns orange and gains two bright glints when recording. Look for it in the taskbar, tray and recorder navigation.
+- The pointer leaves a brief trail of gold and blue stars. The trail follows your reduced motion preference.
+- With automatic copying on, listen for a success sound when each selected result reaches the clipboard. A failed copy plays the error sound instead. Use Copy to get the saved text.
+- After about five seconds without microphone signal, x-talk warns you once in the app and tray and plays a short sound. Check mute and the selected input. Recording continues and the warning clears when the signal returns.
+- Stop shows processing sooner. Cleaned text appears faster, and long transcripts take less work to display.
+
 # Safer audio retention and meeting edits
 
 - Preview how many recordings and audio files a new retention limit would remove. Apply the change only when you're ready. Dictation and Meetings have separate limits.
