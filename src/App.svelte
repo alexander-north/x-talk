@@ -31,7 +31,8 @@
     if ($captureStatus?.id) recorderMode = 'meeting';
     else if (snapshot?.capture.active) recorderMode = 'dictation';
   });
-  import heart from './assets/heart.png';
+  import Heart from './components/Heart.svelte';
+  import { sparkleTrail } from './sparkle-trail';
   let snapshot = $state<AppState | null>(null);
   let latest = $state<Entry | null>(null);
   let spectrum = $state<number[]>([]);
@@ -57,7 +58,7 @@
   let fullscreen = $state(false);
   let prefersDark = $state(false);
   let playback = $state<Playback | null>(null);
-  let light: HTMLDivElement | undefined;
+  const recording = $derived((!!snapshot?.capture.active && !snapshot.capture.finalizing) || !!$captureStatus?.active);
   let hasPending = $derived(
     snapshot?.jobs.some((j) => ['queued', 'running', 'canceling', 'paused', 'unknown'].includes(j.status)) ??
       false,
@@ -305,11 +306,7 @@
   class="app"
   role="region"
   aria-label="x-talk workspace"
-  onpointermove={(e) => {
-    if (!light) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    light.style.transform = `translate(${e.clientX - r.left - 260}px,${e.clientY - r.top - 260}px)`;
-  }}
+  use:sparkleTrail
   data-theme={dark ? 'night' : 'day'}
   class:compact
 >
@@ -317,17 +314,12 @@
     <button
       class="rail-home"
       class:chosen={view === 'record'}
-      class:live={snapshot?.capture.active || $captureStatus?.active}
+      class:live={recording}
       onclick={() => go('record')}
       aria-label="Recorder"
       title="Recorder"
       aria-current={view === 'record' ? 'page' : undefined}
-      ><img
-        src={heart}
-        alt="x-talk"
-        width="36"
-        height="36"
-      />{#if snapshot?.capture.active || $captureStatus?.active}<RecordingOutline />{/if}</button
+      ><Heart {recording} size={36} />{#if recording}<RecordingOutline />{/if}</button
     >
     <div class="rail-divider"></div>
     <button
@@ -491,7 +483,8 @@
         initialId={meetingId}
         {playback}
         refreshPlayback={refreshProgress}
-        recording={!!snapshot?.capture.active || !!$captureStatus?.id}
+        {recording}
+        captureBusy={!!snapshot?.capture.active || !!$captureStatus?.id}
       />
     {:else}<SettingsView bind:this={settingsView} {snapshot} {write} {refresh} {guard} />
     {/if}
@@ -710,5 +703,4 @@
         </div>{/if}
       {#if error}<p class="error-text" role="alert">{error}</p>{/if}
     </dialog>{/if}
-  <div class="pointer-light" aria-hidden="true" bind:this={light}></div>
 </div>

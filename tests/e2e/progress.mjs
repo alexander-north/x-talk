@@ -1,15 +1,34 @@
 import {browser,$,expect} from '@wdio/globals';
 import {readdirSync,readFileSync,mkdirSync} from 'node:fs';
 import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 let diagnostics;
 function reads(name){return readdirSync(diagnostics.directory).filter(n=>n.endsWith('.log')&&n.includes(diagnostics.session.slice(0,8))).flatMap(n=>readFileSync(path.join(diagnostics.directory,n),'utf8').split('\n')).filter(l=>l.includes('acceptance_'+name+'_read')).length;}
 async function command(name,args={}){return browser.execute((name,args)=>window.__TAURI_INTERNALS__.invoke(name,args),name,args);}
+async function checkHeart(recording) {
+ execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',
+  fileURLToPath(new URL('./check-heart.ps1',import.meta.url)),'-ProcessId',String(diagnostics.pid),
+  '-Phase',recording?'recording':'idle'],{timeout:10000});
+ const state=await browser.execute(async()=>{
+  const icon=document.querySelector('.rail-home img');
+  await icon.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=32;
+  const c=canvas.getContext('2d');
+  c.drawImage(icon,0,0,32,32);
+  const [r,,b,a]=c.getImageData(16,16,1,1).data;
+  return {transparent:c.getImageData(0,0,1,1).data[3]===0,orange:r>b,opaque:a===255};
+ });
+ if(!state.transparent||!state.opaque||state.orange!==recording)throw Error('Unexpected recorder heart '+JSON.stringify(state));
+}
 describe('Lightweight recording progress',()=>{
  it('updates capture and final text without reloading devices, keys, or history pages',async()=>{
   const s=await command('state');if(!s.test_providers)throw Error('Requires isolated test providers');
   await command('save_settings',{settings:{...s.settings,theme:'day',transform:true,copy_raw:false,copy_transformed:false,sounds:{started:false,stopped:false,canceled:false,transcribed:false,transformed:false,failed:false}}});
   await expect($('.app')).toHaveAttribute('data-theme','day');await browser.pause(500);
   diagnostics=s.diagnostics;
+  await checkHeart(false);
   const metadataBefore=reads('metadata');
   if(metadataBefore===0)throw Error('Acceptance metadata instrumentation is unavailable');
   const listener=await browser.execute(()=>{
@@ -22,6 +41,7 @@ describe('Lightweight recording progress',()=>{
   const valid=await browser.execute(()=>window.__spectrumFrames.every(b=>b.length===48&&b.every(v=>Number.isFinite(v)&&v>=0&&v<=1)));
   if(!valid)throw Error('Native frequency spectrum exceeded its bounded payload');
   await expect($('.glass-orb')).toHaveAttribute('data-phase','recording');
+  await checkHeart(true);
   const clear=await browser.execute(()=>{
    const square=document.querySelector('.stop-glyph').getBoundingClientRect();
    const timer=document.querySelector('.record-timer').getBoundingClientRect();
@@ -40,6 +60,7 @@ describe('Lightweight recording progress',()=>{
    const card=document.querySelector('.transformed-card.card-front');
    return card && Number(getComputedStyle(card).opacity)===1;
   });
+  await checkHeart(false);
   if(!visible)throw Error('Cleaned text should be fully visible within 300 ms');
   if(reads('metadata')!==metadataBefore)throw Error('Hot path requested heavyweight metadata');
   if(reads('progress')===0)throw Error('Progress instrumentation is unavailable');

@@ -83,6 +83,8 @@ Record the commands, operating system, build identity, and outcome. Test counts 
 
 Use `npm run desktop:ui` for full-fidelity UI refinement in a native development window. `scripts/dev-ui.ps1` selects the optional project-local Node runtime, verifies media checksums, enables debug test providers and sets persistent data under `.tmp/ui-dev/data`. `src-tauri/tauri.ui-dev.conf.json` gives it a separate app identity and visible development title. The installed app can remain running. Frontend changes reload through Vite; Rust changes rebuild and restart. This is an interactive workspace, not a disposable acceptance-test profile. Provider output/credentials are synthetic, but capture, clipboard and playback still have real desktop effects. Use the isolated acceptance suites below for repeatable verification.
 
+The heart artwork lives in `src/assets/heart.svg` and `src/assets/heart-recording.svg`. After artwork changes run `npm run tauri -- icon src/assets/heart.svg -o .tmp/heart` and repeat with `heart-recording` for both input and output. Copy the idle `icon.ico` and both `128x128.png` files to `src-tauri/icons/` as `icon.ico`, `icon.png` and `recording.png` respectively. The native progress test checks both Windows icon sizes and the rail through Start and normal Stop.
+
 ## Native test modes and isolation
 
 The authoritative mode selection is [wdio.conf.mjs](../tests/e2e/wdio.conf.mjs). Inspect it before choosing `--spec` or changing test variables.

@@ -22,11 +22,13 @@
     playback,
     refreshPlayback,
     recording = false,
+    captureBusy = false,
     initialId = null,
   }: {
     playback: Playback | null;
     refreshPlayback: () => Promise<void>;
     recording?: boolean;
+    captureBusy?: boolean;
     initialId?: string | null;
   } = $props();
   const processing = (stage: string) =>
@@ -48,6 +50,7 @@
       page = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
   });
   import Icon from '../Icon.svelte';
+  import Heart from '../Heart.svelte';
   let rows = $state<Summary[]>([]),
     selected = $state<View | null>(null);
   let search = $state(''),
@@ -296,7 +299,7 @@
           </div>
         </article>
       {:else}<div class="empty">
-          <Icon name="heart" size={32} />
+          <Heart {recording} size={32} />
           <h2>{search ? 'No meetings found' : 'Every conversation has a next step'}</h2>
           <p>
             {search
@@ -366,7 +369,7 @@
               duration: current.duration_seconds ?? 0,
             }}
             {playback}
-            disabled={busy || recording}
+            disabled={busy || captureBusy}
             {run}
             play={(_id, start, paused) => meetings.play(current!.id, start, paused)}
           />
