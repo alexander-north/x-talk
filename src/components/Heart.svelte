@@ -5,4 +5,4 @@
   let { recording, size }: { recording: boolean; size: number } = $props();
 </script>
 
-<img src={recording ? active : idle} alt="" width={size} height={size} />
+<img src={recording ? active : idle} alt="x-talk" width={size} height={size} />
