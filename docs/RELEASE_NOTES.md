@@ -1,3 +1,7 @@
+# Always show effects
+
+- **Keep x-talk's animations when your system reduces motion.** Turn on Settings → General → Always show effects to get the pointer star trail, the orb's sparkle and other animations even with Reduce Motion (macOS) or animation effects off (Windows). It is off by default and changes nothing outside x-talk.
+
 # OpenRouter for dictation and cleanup
 
 - **Use one OpenRouter key for dictation and cleanup.** Add it under Settings → API Keys, then choose OpenRouter under Providers and Transformation.

@@ -48,7 +48,8 @@
 .compact .glass-orb .starburst svg{width:50px;height:50px}
 .compact .glass-orb .stop-glyph{width:54px;height:54px}
 .compact .record-instruction strong{font-size:15px}
-@media(prefers-reduced-motion:reduce){.orb-symbol.starburst,.orb-symbol.reward{animation:none}.record-orb.glass-orb{transition:none}.record-orb.glass-orb:hover:not(:disabled){transform:none}.pointer-sparkle{display:none}}
+/* "Always show effects" sets data-effects on the root and opts out of every reduced-motion rule. */
+@media(prefers-reduced-motion:reduce){:root:not([data-effects=always]) :is(.orb-symbol.starburst,.orb-symbol.reward){animation:none}:root:not([data-effects=always]) .record-orb.glass-orb{transition:none}:root:not([data-effects=always]) .record-orb.glass-orb:hover:not(:disabled){transform:none}:root:not([data-effects=always]) .pointer-sparkle{display:none}}
 
 /* Keep card slots and glyph layers mounted while their contents crossfade. */
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -64,7 +65,7 @@
 .home-outputs .output-card{transition:transform .2s cubic-bezier(.22,.68,.25,1),box-shadow .2s ease}
 .home-outputs .transformed-card{animation:none}
 @media(max-width:700px){.home-outputs{padding:0 16px 42px 0}}
-@media(prefers-reduced-motion:reduce){.glyph-layer,.home-outputs .output-card,.home-outputs .home-output{transition:none}}
+@media(prefers-reduced-motion:reduce){:root:not([data-effects=always]) :is(.glyph-layer,.home-outputs .output-card,.home-outputs .home-output){transition:none}}
 
 /* A single keyboard-accessible action covers the card; rear cards only swap. */
 .home-outputs .home-output{overflow:hidden;user-select:none;cursor:inherit}

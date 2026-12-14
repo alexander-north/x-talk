@@ -286,6 +286,9 @@ pub struct Settings {
     pub topmost: bool,
     pub autostart: bool,
     pub close_to_tray: bool,
+    /// Play animations even when the system asks for reduced motion.
+    #[serde(default)]
+    pub always_show_effects: bool,
     #[serde(default = "diagnostic_logging_default")]
     pub diagnostic_logging: bool,
     #[serde(default = "diagnostic_logging_default")]
@@ -330,6 +333,7 @@ impl Default for Settings {
             topmost: false,
             autostart: false,
             close_to_tray: true,
+            always_show_effects: false,
             diagnostic_logging: true,
             check_updates: true,
             shortcuts: Shortcuts {
@@ -907,6 +911,13 @@ pub fn auto_copy(j: &Job) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_saved_before_always_show_effects_load_with_it_off() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("always_show_effects");
+        let settings: Settings = serde_json::from_value(value).unwrap();
+        assert!(!settings.always_show_effects);
+    }
     #[test]
     fn shortcuts_allow_removal_and_ignore_legacy_stop() {
         let mut json = serde_json::to_value(Settings::default()).unwrap();

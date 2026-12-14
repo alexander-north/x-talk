@@ -281,11 +281,11 @@
           ></select
         ></label
       >
-      {#each [['topmost', 'Always on top'], ['autostart', isMac ? 'Start at login in the menu bar' : 'Start at Windows login in the tray'], ['close_to_tray', 'Keep running when the window is closed']] as [field, label]}<label
+      {#each [['topmost', 'Always on top'], ['autostart', isMac ? 'Start at login in the menu bar' : 'Start at Windows login in the tray'], ['close_to_tray', 'Keep running when the window is closed'], ['always_show_effects', 'Always show effects, even when the system reduces motion']] as [field, label]}<label
           class="check"
           ><input
             type="checkbox"
-            checked={settings[field as 'topmost' | 'autostart' | 'close_to_tray']}
+            checked={settings[field as 'topmost' | 'autostart' | 'close_to_tray' | 'always_show_effects']}
             onchange={(e) => {
               const value = e.currentTarget.checked;
               void change((s) => ({ ...s, [field]: value }));

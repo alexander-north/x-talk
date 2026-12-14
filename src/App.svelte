@@ -82,6 +82,11 @@
   let theme = $derived(snapshot?.settings.theme ?? 'system');
   let dark = $derived(theme === 'night' || (theme === 'system' && prefersDark));
   $effect(() => {
+    // Read by the reduced-motion rules in the stylesheets and by motion.ts.
+    if (snapshot?.settings.always_show_effects) document.documentElement.dataset.effects = 'always';
+    else delete document.documentElement.dataset.effects;
+  });
+  $effect(() => {
     if (confirm && dialog && !dialog.open) dialog.showModal();
   });
   $effect(() => {
