@@ -21,13 +21,13 @@
 //! small and state the invariant they rely on.
 
 use super::{DeviceChange, Journal, MonitorStatus, Options, Status, Track};
+use crate::capture::{microphone_access, MicrophoneAccess};
 use crate::domain::{AppError, Result};
 use crate::meetings::capture_core::{
     self as neutral, Converter, RateCheck, SampleClock, TrackWriter,
 };
 use crossbeam_queue::ArrayQueue;
 use objc2::AnyThread;
-use objc2_avf_audio::{AVAudioApplication, AVAudioApplicationRecordPermission};
 use objc2_core_audio::{
     kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceNameKey,
     kAudioAggregateDeviceTapAutoStartKey, kAudioAggregateDeviceTapListKey,
@@ -364,12 +364,8 @@ fn input_format(device: AudioObjectID) -> Result<(f64, u32)> {
 
 fn microphone_permission() -> Result<()> {
     // Capture threads have no autorelease pool of their own.
-    let permission = objc2::rc::autoreleasepool(|_| {
-        // SAFETY: AVAudioApplication (macOS 14+) is a thread-safe singleton
-        // and recordPermission is a plain getter.
-        unsafe { AVAudioApplication::sharedInstance().recordPermission() }
-    });
-    if permission == AVAudioApplicationRecordPermission::Denied {
+    let permission = objc2::rc::autoreleasepool(|_| microphone_access());
+    if permission != MicrophoneAccess::Granted {
         return Err(AppError::new(
             "meeting_capture",
             "permission",
@@ -745,7 +741,10 @@ impl Source {
     fn open_device(microphone: bool, device: AudioObjectID, follow_default: bool) -> Result<Self> {
         let (capture_device, tap, rate, channels) = if microphone {
             let (rate, channels) = input_format(device)?;
-            microphone_permission()?;
+            // Preview, recording and device switches all open microphones here.
+            // Ask once and leave the stream closed until the user grants access.
+            objc2::rc::autoreleasepool(|_| crate::capture::ensure_microphone_access())
+                .map_err(|e| AppError::new("meeting_capture", &e.category, e.message))?;
             (device, None, rate, channels)
         } else {
             let tap = SystemTap::create(&device_uid(device)?)?;
@@ -1050,6 +1049,7 @@ impl Input {
         next.start(elapsed)?;
         next.reset(elapsed);
         self.source.drain(&mut self.writer, epoch, muted, elapsed)?;
+        self.writer.reset_silence();
         self.source = next;
         Ok(())
     }
@@ -1097,6 +1097,31 @@ pub fn monitor(
     stop: Arc<AtomicBool>,
     renewed: Arc<Mutex<Instant>>,
 ) -> Result<()> {
+    // A preview lease can outlast the first permission prompt. Wait without
+    // opening either stream, then resume only the meters. An explicit Start
+    // cancels this lease and checks permission independently.
+    let leased = || {
+        !stop.load(Ordering::Acquire)
+            && renewed
+                .lock()
+                .is_ok_and(|r| r.elapsed() < Duration::from_secs(2))
+    };
+    if options.microphone {
+        // Reject a missing device before requesting access, including on headless Macs.
+        resolve(true, options.microphone_device.as_deref())?;
+        if objc2::rc::autoreleasepool(|_| microphone_access()) == MicrophoneAccess::Undetermined {
+            objc2::rc::autoreleasepool(|_| crate::capture::request_microphone_access());
+            while leased()
+                && objc2::rc::autoreleasepool(|_| microphone_access())
+                    == MicrophoneAccess::Undetermined
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if !leased() {
+                return Ok(());
+            }
+        }
+    }
     let mut inputs = open_sources(&options, &stop)?
         .into_iter()
         .map(|source| Input::new(source, None))
@@ -1106,11 +1131,7 @@ pub fn monitor(
     for input in &mut inputs {
         input.source.reset(0.0);
     }
-    while !stop.load(Ordering::Acquire)
-        && renewed
-            .lock()
-            .is_ok_and(|r| r.elapsed() < Duration::from_secs(2))
-    {
+    while leased() {
         let mut levels = MonitorStatus {
             active: true,
             ..MonitorStatus::default()

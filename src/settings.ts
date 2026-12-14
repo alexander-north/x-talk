@@ -1,5 +1,11 @@
 import type {Settings,Transformation,Model} from './types';
 export const providerNames:Record<string,string>={openai:'OpenAI',openrouter:'OpenRouter',assemblyai:'AssemblyAI',elevenlabs:'ElevenLabs',deepgram:'Deepgram',anthropic:'Anthropic'};
+export function vocabularyCharge(model: Pick<Model, 'provider' | 'context_field'> | undefined, context: string) {
+  if (!context.trim() || model?.context_field !== 'keyterms') return '';
+  if (model.provider === 'openrouter') return 'OpenRouter charges extra for Scribe vocabulary hints. Check the current Scribe v2 keyterm rate on OpenRouter.';
+  if (model.provider === 'elevenlabs') return 'ElevenLabs applies a 20% surcharge when vocabulary hints are used.';
+  return '';
+}
 export const settingsSections=['General','Recording','Meetings','API Keys','Providers','Transformation','Delivery and Sounds'];
 export type SettingsChange=(current:Settings)=>Settings;
 export function settingsWriter(load:()=>Promise<Settings>,save:(settings:Settings)=>Promise<Settings>,updated:(settings:Settings)=>Promise<void>){

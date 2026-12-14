@@ -36,7 +36,7 @@ The Windows installer isn't publisher-signed yet, so you may see an unknown-publ
 
 Tested on Windows 10 Pro x64; Windows 11 hasn't had a separate hardware acceptance pass.
 
-**Mac support is new.** The Mac build is compiled and packaged by CI on Apple Silicon, but it hasn't had a hands-on acceptance pass yet: recording, meeting capture with system audio, shortcuts, the menu bar icon, start at login, Keychain storage, and in-app updates are untested on real hardware. Please [report](https://github.com/alexander-north/x-talk/issues) anything that doesn't work. Intel Macs aren't supported.
+**Mac support is new.** On one Apple Silicon Mac, we checked dictation, meeting recording with system audio, playback, shortcuts, sounds, the menu bar, the Dock, Quit and start at login. Bluetooth headsets, switching devices during a meeting, imports and in-app updates still need hands-on testing. Please [report](https://github.com/alexander-north/x-talk/issues) any problems. Intel Macs aren't supported.
 
 The Mac app isn't signed with an Apple Developer ID or notarized, so macOS blocks the first launch. To open it:
 
@@ -46,7 +46,7 @@ The Mac app isn't signed with an Apple Developer ID or notarized, so macOS block
 
 Only do this for a download from this project's Releases page, and check it against `SHA256SUMS.txt` first. Don't turn off Gatekeeper or other macOS security protections.
 
-On a Mac, x-talk asks for **Microphone** access the first time you record; allow it, then start recording again. It asks for **system audio recording** the first time a meeting records system audio. If you declined, turn access back on in **System Settings → Privacy & Security** (Microphone, or Screen & System Audio Recording on macOS 15 and later) and restart x-talk. Because the app is only ad-hoc signed, macOS may ask again for these permissions, and for Keychain access to your saved keys, after an update.
+On a Mac, x-talk asks for **Microphone** access on first use, including when previewing meeting levels. After you grant access, the preview resumes. If you pressed Record before granting access, press it again to start. Previewing or recording system audio can also trigger a **system audio recording** prompt. If you declined, turn access back on in **System Settings → Privacy & Security** (Microphone, or Screen & System Audio Recording on macOS 15 and later) and restart x-talk. Because the app is only ad-hoc signed, macOS may ask again for these permissions, and for Keychain access to your saved keys, after an update.
 
 </details>
 

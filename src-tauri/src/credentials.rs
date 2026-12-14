@@ -133,6 +133,45 @@ fn valid_key(key: &str) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(any(test, target_os = "macos"))]
+/// Keys read this session. Each keychain read of an item this build did not create can
+/// show a password prompt, and one dictation reads a key once per provider request, so
+/// the app reads each key from the keychain at most once per launch.
+#[derive(Default)]
+struct Cached(std::sync::Mutex<std::collections::HashMap<String, String>>);
+#[cfg(any(test, target_os = "macos"))]
+impl Cached {
+    /// The lock is held across `read` so concurrent requests share one prompt.
+    fn get(&self, provider: &str, read: impl FnOnce() -> Result<String>) -> Result<String> {
+        let mut keys = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(key) = keys.get(provider) {
+            return Ok(key.clone());
+        }
+        let key = read()?;
+        keys.insert(provider.to_owned(), key.clone());
+        Ok(key)
+    }
+    // Hold the same lock as get() throughout the Keychain mutation. A reader
+    // must never repopulate the cache with the old key during replacement.
+    fn change(
+        &self,
+        provider: &str,
+        replacement: Option<&str>,
+        write: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let mut keys = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        write()?;
+        match replacement {
+            Some(key) => {
+                keys.insert(provider.to_owned(), key.trim().to_owned());
+            }
+            None => {
+                keys.remove(provider);
+            }
+        }
+        Ok(())
+    }
+}
 #[cfg(target_os = "macos")]
 mod native {
     //! Generic passwords in the login keychain: service = bundle identifier, account = provider.
@@ -200,10 +239,8 @@ mod native {
         fn set(&self, provider: &str, key: &str) -> Result<()> {
             check(provider)?;
             valid_key(key)?;
-            // Replace the item instead of updating it. A legacy keychain item trusts the build
-            // that created it, and an ad-hoc signature changes with every build, so an item
-            // kept across updates makes macOS ask for the login password on each read.
-            let _ = delete_generic_password(self.0, provider);
+            // Create or update in place. Never discard a working key before a
+            // replacement has been accepted by the login keychain.
             set_generic_password(self.0, provider, key.trim().as_bytes()).map_err(|e| {
                 tracing::warn!(status = e.code(), "keychain_write_failed");
                 AppError::new(
@@ -228,33 +265,6 @@ mod native {
             }
         }
     }
-    /// Keys read this session. Each keychain read of an item this build did not create can
-    /// show a password prompt, and one dictation reads a key once per provider request, so
-    /// the app reads each key from the keychain at most once per launch.
-    #[derive(Default)]
-    pub(super) struct Cached(std::sync::Mutex<std::collections::HashMap<String, String>>);
-    impl Cached {
-        /// The lock is held across `read` so concurrent requests share one prompt.
-        pub(super) fn get(
-            &self,
-            provider: &str,
-            read: impl FnOnce() -> Result<String>,
-        ) -> Result<String> {
-            let mut keys = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(key) = keys.get(provider) {
-                return Ok(key.clone());
-            }
-            let key = read()?;
-            keys.insert(provider.to_owned(), key.clone());
-            Ok(key)
-        }
-        pub(super) fn forget(&self, provider: &str) {
-            self.0
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(provider);
-        }
-    }
     static SESSION: std::sync::LazyLock<Cached> = std::sync::LazyLock::new(Cached::default);
     impl CredentialStore for NativeCredentials {
         fn get(&self, provider: &str) -> Result<String> {
@@ -264,12 +274,14 @@ mod native {
             Keychain(KEYCHAIN_SERVICE).exists(provider)
         }
         fn set(&self, provider: &str, key: &str) -> Result<()> {
-            SESSION.forget(provider);
-            Keychain(KEYCHAIN_SERVICE).set(provider, key)
+            SESSION.change(provider, Some(key), || {
+                Keychain(KEYCHAIN_SERVICE).set(provider, key)
+            })
         }
         fn delete(&self, provider: &str) -> Result<()> {
-            SESSION.forget(provider);
-            Keychain(KEYCHAIN_SERVICE).delete(provider)
+            SESSION.change(provider, None, || {
+                Keychain(KEYCHAIN_SERVICE).delete(provider)
+            })
         }
     }
 }
@@ -320,10 +332,9 @@ mod tests {
         assert!(store.set("unknown", "sk").is_err());
         assert!(store.set("openai", "a\nb").is_err());
     }
-    #[cfg(target_os = "macos")]
     #[test]
     fn session_cache_reads_each_key_once_until_it_changes() {
-        let cache = native::Cached::default();
+        let cache = Cached::default();
         let reads = std::cell::Cell::new(0);
         let read = || {
             reads.set(reads.get() + 1);
@@ -332,14 +343,49 @@ mod tests {
         assert_eq!(cache.get("openai", read).unwrap(), "sk-1");
         assert_eq!(cache.get("openai", read).unwrap(), "sk-1");
         assert_eq!(cache.get("anthropic", read).unwrap(), "sk-2");
-        cache.forget("openai");
+        cache.change("openai", None, || Ok(())).unwrap();
         assert_eq!(cache.get("openai", read).unwrap(), "sk-3");
         // A failed read is not remembered, so the next request asks the keychain again.
-        cache.forget("openai");
+        cache.change("openai", None, || Ok(())).unwrap();
         assert!(cache
             .get("openai", || Err(AppError::input("locked")))
             .is_err());
         assert_eq!(cache.get("openai", read).unwrap(), "sk-4");
+    }
+    #[test]
+    fn keychain_mutations_exclude_reads_and_only_commit_on_success() {
+        let cache = Cached::default();
+        let saved = || {
+            cache
+                .get("openai", || panic!("expected a cached key"))
+                .unwrap()
+        };
+        cache.get("openai", || Ok("old".into())).unwrap();
+        for replacement in [Some("new"), None] {
+            assert!(cache
+                .change("openai", replacement, || {
+                    assert!(cache.0.try_lock().is_err());
+                    Err(AppError::input("locked"))
+                })
+                .is_err());
+            assert_eq!(saved(), "old");
+        }
+        cache
+            .change("openai", Some(" new "), || {
+                assert!(cache.0.try_lock().is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(saved(), "new");
+        cache
+            .change("openai", None, || {
+                assert!(cache.0.try_lock().is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert!(cache
+            .get("openai", || Err(AppError::input("missing")))
+            .is_err());
     }
     #[test]
     fn keychain_service_matches_the_bundle_identifier() {

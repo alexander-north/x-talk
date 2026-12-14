@@ -1,6 +1,15 @@
 import {describe,it,expect} from 'vitest';
-import {settingsWriter,nextTheme,textDirty} from './settings';
+import {settingsWriter,nextTheme,textDirty,vocabularyCharge} from './settings';
 import type {Settings,Transformation} from './types';
+it('shows the appropriate vocabulary price notice only for nonempty Scribe hints', () => {
+  const routed = {provider: 'openrouter', context_field: 'keyterms'};
+  expect(vocabularyCharge(routed, 'Xander')).toContain('OpenRouter charges extra');
+  expect(vocabularyCharge(routed, 'Xander')).not.toContain('20%');
+  expect(vocabularyCharge(routed, '  ')).toBe('');
+  expect(vocabularyCharge({...routed, context_field: 'prompt'}, 'Xander')).toBe('');
+  expect(vocabularyCharge({...routed, provider: 'elevenlabs'}, 'Xander')).toContain('20%');
+  expect(vocabularyCharge(undefined, 'Xander')).toBe('');
+});
 describe('settings persistence',()=>{
  it('serializes rapid changes using fresh revisions without losing independent choices',async()=>{
   let stored={revision:1,theme:'system',topmost:false} as Settings;

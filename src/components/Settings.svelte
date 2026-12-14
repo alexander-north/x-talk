@@ -6,6 +6,7 @@
   import type { AppState, Transformation, Settings } from '../types';
   import {
     providerNames,
+    vocabularyCharge,
     settingsSections,
     textDirty,
     thinkingLabel,
@@ -510,9 +511,8 @@
             placeholder="Names or vocabulary relevant to your speech"
           ></textarea></label
         ><button disabled={!contextDirty || saving > 0} onclick={saveContext}>Save context</button>{/if}
-      {#if settings.transcription.provider === 'elevenlabs' && context.trim()}<p class="help">
-          ElevenLabs applies a 20% surcharge when vocabulary hints are used.
-        </p>{/if}
+      {@const charge = vocabularyCharge(transcriptionModel, context)}
+      {#if charge}<p class="help">{charge}</p>{/if}
       {#if transcriptionModel?.temperature}<label
           >Temperature (blank uses provider default)<input
             type="number"
