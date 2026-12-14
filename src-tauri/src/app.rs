@@ -39,6 +39,7 @@ pub struct AppState {
     pub wake: Arc<Notify>,
     pub test: Arc<Mutex<Option<PresetTest>>>,
     pub gate: Mutex<()>,
+    pub capture_commands: tokio::sync::Mutex<()>,
     pub controls: tokio::sync::Mutex<()>,
     pub worker_activity: tokio::sync::RwLock<()>,
     pub playback: Mutex<Option<Playback>>,
@@ -91,6 +92,7 @@ impl CaptureFeedback for DesktopFeedback {
         if let Some(s) = self.app.try_state::<AppState>() {
             if let Ok(mut state) = s.capture.state.lock() {
                 state.finalizing = true;
+                state.mic_quiet = false;
             }
         }
         changed(&self.app);
@@ -108,14 +110,31 @@ impl CaptureFeedback for DesktopFeedback {
             } else if !s.shutting_down.load(Ordering::Acquire)
                 && !s.meeting_active.load(Ordering::Acquire)
             {
-                s.cues.submit(e, false, None);
+                match e {
+                    "mic_restored" => {}
+                    "interrupted" => {
+                        s.cues.submit("failed", false, s.cues.context());
+                    }
+                    _ => {
+                        s.cues.submit(e, false, None);
+                    }
+                }
             }
         }
         let meeting = self
             .app
             .try_state::<AppState>()
             .is_some_and(|s| s.meeting_active.load(Ordering::Acquire));
-        recording_indicator(&self.app, e == "started", meeting);
+        recording_indicator(
+            &self.app,
+            matches!(e, "started" | "mic_quiet" | "mic_restored"),
+            meeting,
+        );
+        if e == "interrupted" {
+            if let Some(tray) = self.app.tray_by_id("main") {
+                let _ = tray.set_tooltip(Some("x-talk - Recording interrupted. Open for details."));
+            }
+        }
     }
     fn queued(&self) {
         self.wake.notify_one();
@@ -125,6 +144,10 @@ struct DesktopClipboard(tauri::AppHandle);
 #[async_trait::async_trait]
 impl ClipboardWriter for DesktopClipboard {
     async fn copy(&self, text: &str) -> Result<()> {
+        #[cfg(feature = "test-providers")]
+        if crate::test_support::feedback_fixture() && text == "Acceptance transformed output." {
+            return Err(AppError::input("Simulated clipboard contention."));
+        }
         for _ in 0..4 {
             if self.0.clipboard().write_text(text).is_ok() {
                 return Ok(());
@@ -148,6 +171,15 @@ pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeti
     let active = dictation || meeting;
     let label = if meeting {
         "Recording meeting"
+    } else if dictation
+        && app.try_state::<AppState>().is_some_and(|s| {
+            s.capture
+                .state
+                .lock()
+                .is_ok_and(|capture| capture.mic_quiet)
+        })
+    {
+        "Recording - No microphone signal. Check mute and input device."
     } else if dictation {
         "Recording"
     } else {
@@ -175,10 +207,7 @@ pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeti
             base.to_owned()
         };
         let _ = window.set_title(&title);
-        #[cfg(not(target_os = "macos"))]
-        let _ = window.set_icon(tray_image(active));
-        #[cfg(target_os = "windows")]
-        let _ = window.set_overlay_icon(active.then(|| tray_image(true)));
+        set_window_heart(&window, active);
         // macOS windows have no icon; the Dock tile badge is the taskbar-overlay equivalent.
         #[cfg(target_os = "macos")]
         let _ = window.set_badge_label(active.then(|| "REC".to_owned()));
@@ -201,28 +230,48 @@ fn menu_bar_image(active: bool) -> tauri::image::Image<'static> {
         tray_image(active)
     }
 }
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) fn tray_image(active: bool) -> tauri::image::Image<'static> {
-    if !active {
-        return tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))
-            .expect("bundled app icon");
-    }
-    let mut data = vec![0u8; 32 * 32 * 4];
-    for y in 0..32 {
-        for x in 0..32 {
-            let idx = (y * 32 + x) * 4;
-            let inside = (x as i32 - 16).pow(2) + (y as i32 - 16).pow(2) < 170;
-            if inside {
-                data[idx..idx + 4].copy_from_slice(if active {
-                    &[255, 145, 32, 255]
-                } else {
-                    &[75, 197, 153, 255]
-                });
+
+fn set_window_heart(window: &tauri::WebviewWindow, active: bool) {
+    #[cfg(target_os = "macos")]
+    let _ = (window, active);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = window.set_icon(tray_image(active));
+
+    #[cfg(windows)]
+    {
+        let icon = tray_image(active);
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageW, ICON_BIG, ICON_SMALL, WM_GETICON, WM_SETICON,
+        };
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(hwnd) = target.hwnd() else { return };
+            // Tauri sets and owns ICON_SMALL only. Let the taskbar borrow that
+            // same handle, detaching it before Tauri releases the previous one.
+            // SAFETY: all icon changes run on the owning window thread, and
+            // SendMessageW completes synchronously. Never free Tauri's handle.
+            unsafe { SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, 0) };
+            let _ = target.set_icon(icon);
+            unsafe {
+                let heart = SendMessageW(hwnd.0, WM_GETICON, ICON_SMALL as usize, 0);
+                SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, heart);
             }
-        }
+        });
     }
-    tauri::image::Image::new_owned(data, 32, 32)
 }
+
+// The recording glint is part of the heart. A separate taskbar overlay
+// would obscure its outline, especially on small Windows taskbars.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn tray_image(active: bool) -> tauri::image::Image<'static> {
+    let png: &[u8] = if active {
+        include_bytes!("../icons/recording.png")
+    } else {
+        include_bytes!("../icons/icon.png")
+    };
+    tauri::image::Image::from_bytes(png).expect("bundled heart icon")
+}
+
 pub fn play_sound(app: &tauri::AppHandle, event: &str, preview: bool) -> Result<()> {
     let s = app.state::<AppState>();
     if s.meeting_active.load(Ordering::Acquire)
@@ -504,6 +553,7 @@ pub fn run() {
                 wake: wake.clone(),
                 test: tests.clone(),
                 gate: Mutex::new(()),
+                capture_commands: tokio::sync::Mutex::new(()),
                 controls: tokio::sync::Mutex::new(()),
                 worker_activity: tokio::sync::RwLock::new(()),
                 playback: Mutex::new(None),
@@ -532,6 +582,7 @@ pub fn run() {
             }
             if let Some(w) = app.get_webview_window("main") {
                 w.set_always_on_top(settings.topmost)?;
+                set_window_heart(&w, false);
             }
             use tauri::menu::{MenuBuilder, MenuItemBuilder};
             let mut menu = MenuBuilder::new(app);
@@ -663,7 +714,8 @@ pub fn run() {
             crate::meetings::commands::meeting_download,
             crate::meetings::commands::meeting_delete,
             crate::meetings::commands::meeting_retention,
-            crate::meetings::commands::meeting_set_retention,
+            crate::meetings::commands::meeting_restore,
+            crate::commands::audio_retention,
             crate::commands::state,
             crate::commands::shortcut_editing,
             crate::commands::progress,

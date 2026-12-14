@@ -1,3 +1,4 @@
+mod signal;
 use crate::realtime::{LivePreview, LiveSession, StreamingProvider};
 use crate::{domain::*, storage::Store};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -22,6 +23,7 @@ pub struct CaptureState {
     pub live: Option<LivePreview>,
     pub finalizing: bool,
     pub active: bool,
+    pub mic_quiet: bool,
     pub started: Option<String>,
     pub error: Option<AppError>,
 }
@@ -52,6 +54,8 @@ pub struct Capture {
     pub state: Arc<std::sync::Mutex<CaptureState>>,
 }
 struct Session {
+    signal: Arc<AtomicBool>,
+    watch: signal::Watch,
     realtime: Option<LiveSession>,
     stream: Option<cpal::Stream>,
     samples: Arc<AtomicU64>,
@@ -60,7 +64,6 @@ struct Session {
     fault: Arc<AtomicU8>,
     writer: Option<std::thread::JoinHandle<Result<u64>>>,
     journal: Journal,
-    start: Instant,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -173,6 +176,7 @@ impl Capture {
                             if let Ok(mut state) = shared.lock() {
                                 state.active = session.is_some();
                                 if !state.active {
+                                    state.mic_quiet = false;
                                     state.started = None;
                                     state.live = None;
                                     state.finalizing = false;
@@ -205,15 +209,31 @@ impl Capture {
                             || s.samples.load(Ordering::Acquire) >= s.max_samples
                     }) {
                         if let Some(s) = session.take() {
+                            if let Ok(mut state) = shared.lock() {
+                                state.finalizing = true;
+                            }
                             let result = finish(&store, s, false, feedback.as_ref());
                             if let Ok(mut state) = shared.lock() {
                                 state.active = false;
+                                state.mic_quiet = false;
                                 state.started = None;
                                 state.live = None;
                                 state.finalizing = false;
-                                state.error = result.err();
+                                state.error = result.as_ref().err().cloned();
                             }
                             feedback.event("idle");
+                            if result.is_err() {
+                                feedback.event("interrupted");
+                            }
+                            feedback.changed();
+                        }
+                    } else if let Some(s) = &mut session {
+                        let signal = s.signal.swap(false, Ordering::Relaxed);
+                        if let Some(quiet) = s.watch.update(Instant::now(), signal) {
+                            if let Ok(mut state) = shared.lock() {
+                                state.mic_quiet = quiet;
+                            }
+                            feedback.event(if quiet { "mic_quiet" } else { "mic_restored" });
                             feedback.changed();
                         }
                     }
@@ -259,7 +279,71 @@ fn journal_path(store: &Store, id: &str) -> PathBuf {
     store.root.join("audio").join(format!("{id}.journal"))
 }
 fn save_journal(store: &Store, j: &Journal) -> Result<()> {
-    crate::storage::publish_journal(&journal_path(store, &j.id), &serde_json::to_vec(j)?)
+    let started = Instant::now();
+    let result =
+        crate::storage::publish_journal(&journal_path(store, &j.id), &serde_json::to_vec(j)?);
+    tracing::info!(
+        capture_id = j.id,
+        state = j.state,
+        duration_ms = started.elapsed().as_millis() as u64,
+        success = result.is_ok(),
+        "capture_journal_saved"
+    );
+    result
+}
+
+// Publish both channels together. A consumer can see an empty queue at any
+// time, including halfway through a microphone callback.
+type Frame = [f32; 2];
+const BUFFER_SECONDS: usize = 8;
+
+fn enqueue<T: cpal::SizedSample>(
+    queue: &ArrayQueue<Frame>,
+    data: &[T],
+    channels: usize,
+    fault: &AtomicU8,
+) -> u64
+where
+    f32: cpal::FromSample<T>,
+{
+    use cpal::Sample;
+    let mut accepted = 0;
+    let mut frames = data.chunks_exact(channels);
+    for samples in &mut frames {
+        let mut frame = [0.; 2];
+        for (dst, src) in frame.iter_mut().zip(samples) {
+            *dst = f32::from_sample(*src);
+        }
+        if queue.push(frame).is_err() {
+            fault.store(1, Ordering::Release);
+            return accepted;
+        }
+        accepted += channels as u64;
+    }
+    if !frames.remainder().is_empty() {
+        fault.store(2, Ordering::Release);
+    }
+    accepted
+}
+
+fn wav_error(id: &str, operation: &str, error: hound::Error) -> AppError {
+    let category = match error {
+        hound::Error::IoError(e) => {
+            tracing::error!(capture_id = id, operation, kind = ?e.kind(), os_error = e.raw_os_error(), "capture_wav_io_failed");
+            return AppError::new(
+                "capture",
+                "disk_write",
+                "Could not write recording. Check disk space and file access.",
+            );
+        }
+        hound::Error::UnfinishedSample => "incomplete_frame",
+        hound::Error::FormatError(_) => "format",
+        hound::Error::TooWide => "too_wide",
+        hound::Error::Unsupported => "unsupported",
+        hound::Error::InvalidSampleFormat => "sample_format",
+    };
+    tracing::error!(capture_id = id, operation, category, "capture_wav_failed");
+    AppError::new("capture", category, "Could not write WAV audio.")
 }
 
 fn start(
@@ -345,11 +429,17 @@ fn start(
             bits_per_sample: 32,
             sample_format: hound::SampleFormat::Float,
         };
-        let writer = hound::WavWriter::create(&path, spec).map_err(|_| {
-            AppError::input("Could not create recording. Check available disk space.")
-        })?;
-        let queue = Arc::new(ArrayQueue::<f32>::new(
-            (config.sample_rate() as usize) * (config.channels() as usize) * 2,
+        let started = Instant::now();
+        let writer =
+            hound::WavWriter::create(&path, spec).map_err(|e| wav_error(&id, "create", e))?;
+        tracing::info!(
+            capture_id = id,
+            duration_ms = started.elapsed().as_millis() as u64,
+            "capture_wav_created"
+        );
+        let channels = usize::from(config.channels());
+        let queue = Arc::new(ArrayQueue::<Frame>::new(
+            config.sample_rate() as usize * BUFFER_SECONDS,
         ));
         let done = Arc::new(AtomicBool::new(false));
         let fault = Arc::new(AtomicU8::new(0));
@@ -414,38 +504,92 @@ fn start(
         let stop = done.clone();
         let error = fault.clone();
         let mut analyzer = crate::spectrum::Spectrum::new(config.sample_rate(), config.channels());
-        let handle=std::thread::Builder::new().name("wav-writer".into()).spawn(move||{
-let mut writer=writer;
-let mut count=0u64;
-let mut last=Instant::now();
-loop{
-while let Some(v)=queue.pop(){
-if writer.write_sample(v).is_err(){
-error.store(3,Ordering::Release);
-return Err(AppError::new("capture","disk_write","Recording interrupted by a disk write error. Recoverable audio is preserved."));
-}
-count+=1;
-if let Some(feed) = audio_feed.as_mut() { feed.push(v); }
-if let Some(next) = analyzer.push(v) { if let Ok(mut bands) = spectrum.try_lock() { *bands = next; } }
-}
-if stop.load(Ordering::Acquire){
-break;
-}
-if last.elapsed()>=Duration::from_secs(1){
-if writer.flush().is_err(){
-error.store(3,Ordering::Release);
-return Err(AppError::new("capture","disk_write","Recording interrupted while checkpointing audio."));
-}
-last=Instant::now();
-}
-std::thread::sleep(Duration::from_millis(5));
-}
-if let Some(feed) = audio_feed.as_mut() { feed.flush(); }
-drop(audio_feed);
-writer.finalize().map_err(|_|AppError::new("capture","finalize","Recording could not be finalized."))?;
-Ok(count)}
-)?;
+        let signal = Arc::new(AtomicBool::new(false));
+        let activity = signal.clone();
+        let mut meter = signal::Meter::new(config.sample_rate());
+        #[cfg(feature = "test-providers")]
+        let fixture = crate::test_support::feedback_fixture().then_some(config.sample_rate());
+        let writer_id = id.clone();
+        let handle = std::thread::Builder::new()
+            .name("wav-writer".into())
+            .spawn(move || {
+                let mut writer = writer;
+                let mut count = 0u64;
+                let mut last = Instant::now();
+                let failure = |operation, e| {
+                    error.store(3, Ordering::Release);
+                    wav_error(&writer_id, operation, e)
+                };
+                loop {
+                    // After observing Stop, drain once more with the producer gone.
+                    let stopping = stop.load(Ordering::Acquire);
+                    let drain = Instant::now();
+                    while let Some(frame) = queue.pop() {
+                        #[cfg(feature = "test-providers")]
+                        let frame = match fixture {
+                            Some(rate) => {
+                                crate::test_support::feedback_frame(count / channels as u64, rate)
+                            }
+                            None => frame,
+                        };
+                        if meter.push(frame) {
+                            activity.store(true, Ordering::Relaxed);
+                        }
+                        for &v in &frame[..channels] {
+                            writer.write_sample(v).map_err(|e| failure("write", e))?;
+                            count += 1;
+                            if let Some(feed) = audio_feed.as_mut() {
+                                feed.push(v);
+                            }
+                            if let Some(next) = analyzer.push(v) {
+                                if let Ok(mut bands) = spectrum.try_lock() {
+                                    *bands = next;
+                                }
+                            }
+                        }
+                    }
+                    if drain.elapsed() >= Duration::from_millis(250) {
+                        tracing::warn!(
+                            capture_id = writer_id,
+                            duration_ms = drain.elapsed().as_millis() as u64,
+                            "capture_slow_drain"
+                        );
+                    }
+                    if stopping {
+                        break;
+                    }
+                    if last.elapsed() >= Duration::from_secs(1) {
+                        let started = Instant::now();
+                        let result = writer.flush();
+                        if result.is_err() || started.elapsed() >= Duration::from_millis(250) {
+                            tracing::warn!(
+                                capture_id = writer_id,
+                                duration_ms = started.elapsed().as_millis() as u64,
+                                queued_frames = queue.len(),
+                                "capture_checkpoint"
+                            );
+                        }
+                        result.map_err(|e| failure("checkpoint", e))?;
+                        last = Instant::now();
+                    }
+                    std::thread::park_timeout(Duration::from_millis(5));
+                }
+                if let Some(feed) = audio_feed.as_mut() {
+                    feed.flush();
+                }
+                drop(audio_feed);
+                let started = Instant::now();
+                writer.finalize().map_err(|e| failure("finalize", e))?;
+                tracing::info!(
+                    capture_id = writer_id,
+                    duration_ms = started.elapsed().as_millis() as u64,
+                    "capture_wav_finalized"
+                );
+                Ok(count)
+            })?;
         let mut s = Session {
+            signal,
+            watch: signal::Watch::new(Instant::now()),
             realtime: live,
             stream: Some(stream),
             samples,
@@ -454,7 +598,6 @@ Ok(count)}
             fault,
             writer: Some(handle),
             journal,
-            start: Instant::now(),
         };
         if s.stream.as_ref().unwrap().play().is_err() {
             s.stream.take();
@@ -476,6 +619,7 @@ Ok(count)}
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+        s.watch = signal::Watch::new(Instant::now());
         Ok(s)
     })();
     if result.is_err() {
@@ -574,7 +718,7 @@ mod macos {
 fn build<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    queue: Arc<ArrayQueue<f32>>,
+    queue: Arc<ArrayQueue<Frame>>,
     fault: Arc<AtomicU8>,
     samples: Arc<AtomicU64>,
     ready: Arc<AtomicBool>,
@@ -584,22 +728,20 @@ where
     T: cpal::SizedSample,
     f32: cpal::FromSample<T>,
 {
+    let channels = usize::from(config.channels);
     let errors = fault.clone();
     device
         .build_input_stream(
             config,
             move |data: &[T], _| {
-                use cpal::Sample;
-                ready.store(true, Ordering::Release);
+                if fault.load(Ordering::Acquire) != 0 {
+                    return;
+                }
                 let previous = samples.load(Ordering::Relaxed);
                 let take = (max.saturating_sub(previous) as usize).min(data.len());
-                for s in &data[..take] {
-                    if queue.push(f32::from_sample(*s)).is_err() {
-                        fault.store(1, Ordering::Release);
-                        break;
-                    }
-                }
-                samples.fetch_add(take as u64, Ordering::Relaxed);
+                let accepted = enqueue(&queue, &data[..take], channels, &fault);
+                samples.fetch_add(accepted, Ordering::Relaxed);
+                ready.store(true, Ordering::Release);
             },
             move |_| {
                 errors.store(2, Ordering::Release);
@@ -632,13 +774,15 @@ fn finish(
     drop(s.stream.take());
     let stopped = Instant::now();
     tracing::info!(capture_id = s.journal.id, "capture_stream_stop_completed");
-    if !cancel {
-        feedback.event("stopped");
-        if s.realtime.is_some() {
-            feedback.finalizing();
-        }
-    }
+    // Drain the final frames immediately, in parallel with Stop feedback.
     s.done.store(true, Ordering::Release);
+    if let Some(writer) = &s.writer {
+        writer.thread().unpark();
+    }
+    if !cancel {
+        feedback.finalizing();
+        feedback.event("stopped");
+    }
     tracing::info!(capture_id = s.journal.id, "capture_writer_join_started");
     let written = s
         .writer
@@ -666,25 +810,30 @@ fn finish(
     tracing::info!(capture_id = s.journal.id, fault, "capture_writer_result");
     if fault != 0 || written.is_err() {
         let _ = store.release(&s.journal.id);
-        repair_wav(&part)?;
+        let frames = repair_wav(&part, s.journal.channels)?;
         std::fs::rename(&part, &path)?;
         let mut e = Entry::new(
             s.journal.id.clone(),
             "microphone",
             "Interrupted recording".into(),
             Some(relative),
-            s.start.elapsed().as_secs_f64().min(MAX_SECONDS),
+            frames as f64 / f64::from(s.journal.sample_rate),
             path.metadata()?.len(),
         );
         e.subtitle =
             "Capture was interrupted. Review the original before retrying transcription.".into();
         store.interrupted_entry(e)?;
         std::fs::remove_file(journal_path(store, &s.journal.id))?;
-        return Err(AppError::new("capture",if fault==1{
-"buffer_overflow"}
-else{
-"interrupted"}
-,"Recording interrupted by a device, buffer, or disk error. Recoverable audio is saved; retry manually."));
+        let category = match (fault, written) {
+            (1, _) => "buffer_overflow",
+            (_, Err(e)) => return Err(e),
+            _ => "interrupted",
+        };
+        return Err(AppError::new(
+            "capture",
+            category,
+            "Recording interrupted. Recoverable audio is saved. Review it before retrying.",
+        ));
     }
     let count = written?;
     if count == 0 {
@@ -720,10 +869,25 @@ else{
         s.journal.snapshot.clone(),
         true,
     );
-    job.realtime = s.realtime.take().map(|live| live.finish(stopped));
+    job.realtime = s.realtime.take().map(|live| {
+        let started = Instant::now();
+        let result = live.finish(stopped);
+        tracing::info!(
+            capture_id = s.journal.id,
+            duration_ms = started.elapsed().as_millis() as u64,
+            "capture_live_finished"
+        );
+        result
+    });
     // Preserve the confirmed outcome if admission is interrupted after Stop.
     if job.realtime.is_some() {
+        let started = Instant::now();
         store.stage_admission(&entry, &job)?;
+        tracing::info!(
+            capture_id = s.journal.id,
+            duration_ms = started.elapsed().as_millis() as u64,
+            "capture_admission_staged"
+        );
     }
     tracing::info!(
         capture_id = s.journal.id,
@@ -737,7 +901,7 @@ else{
     feedback.queued();
     Ok(())
 }
-pub fn repair_wav(path: &Path) -> Result<()> {
+fn repair_wav(path: &Path, channels: u16) -> Result<u64> {
     let mut f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -763,13 +927,16 @@ pub fn repair_wav(path: &Path) -> Result<()> {
         f.read_exact(&mut chunk)?;
         let size = u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64;
         if &chunk[..4] == b"data" {
-            let bytes = (len - pos - 8) / 4 * 4;
+            let block = 4 * u64::from(channels);
+            let frames = (len - pos - 8) / block;
+            let bytes = frames * block;
+            // Exclude any torn trailing frame without destroying recovery data.
             f.seek(std::io::SeekFrom::Start(pos + 4))?;
             f.write_all(&(bytes as u32).to_le_bytes())?;
             f.seek(std::io::SeekFrom::Start(4))?;
-            f.write_all(&((len - 8) as u32).to_le_bytes())?;
+            f.write_all(&((pos + bytes) as u32).to_le_bytes())?;
             f.sync_all()?;
-            return Ok(());
+            return Ok(frames);
         }
         pos += 8 + size + (size % 2);
     }
@@ -801,7 +968,7 @@ fn recover_journal(store: &Store, path: &Path, identifier: &str) -> Result<()> {
         return Ok(());
     }
     if part.exists() {
-        repair_wav(&part)?;
+        repair_wav(&part, j.channels)?;
         std::fs::rename(&part, &original)?;
     }
     if original.exists() {
@@ -1102,6 +1269,79 @@ pub fn device_label(description: &cpal::DeviceDescription) -> String {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    #[test]
+    fn stereo_checkpoint_and_repair_require_complete_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stereo.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        let queue = ArrayQueue::new(1);
+        let fault = AtomicU8::new(0);
+        assert_eq!(enqueue(&queue, &[0.25f32, -0.25, 0.5, -0.5], 2, &fault), 2);
+        assert_eq!(fault.load(Ordering::Acquire), 1);
+        let frame = queue.pop().unwrap();
+        assert_eq!(frame, [0.25, -0.25]);
+        for v in frame {
+            writer.write_sample(v).unwrap();
+        }
+        writer.flush().unwrap();
+        // Reproduce the previous per-sample checkpoint race without a disk fault.
+        writer.write_sample(0.5f32).unwrap();
+        let e = writer.flush().unwrap_err();
+        assert_eq!(
+            wav_error("test", "checkpoint", e).category,
+            "incomplete_frame"
+        );
+        drop(writer);
+        assert_eq!(repair_wav(&path, 2).unwrap(), 1);
+        let mut wav = hound::WavReader::open(path).unwrap();
+        assert_eq!(wav.duration(), 1);
+        assert_eq!(
+            wav.samples::<f32>()
+                .collect::<hound::Result<Vec<_>>>()
+                .unwrap(),
+            frame
+        );
+    }
+
+    #[test]
+    fn stalled_writer_keeps_several_seconds_of_ordered_mono_audio() {
+        let queue = ArrayQueue::new(48000 * BUFFER_SECONDS);
+        let fault = AtomicU8::new(0);
+        let data: Vec<f32> = (0..48000 * 6).map(|i| (i % 97) as f32 / 97.).collect();
+        assert_eq!(enqueue(&queue, &data, 1, &fault), data.len() as u64);
+        assert_eq!(fault.load(Ordering::Acquire), 0);
+        for v in data {
+            assert_eq!(queue.pop(), Some([v, 0.]));
+        }
+    }
+
+    #[test]
+    fn writer_failure_uses_saved_duration_and_never_submits_partial_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut session = finalized_session(&store, 3);
+        session.writer.take().unwrap().join().unwrap().unwrap();
+        session.writer = Some(std::thread::spawn(|| {
+            Err(wav_error(
+                "test",
+                "write",
+                hound::Error::IoError(std::io::Error::other("private_path")),
+            ))
+        }));
+        session.fault.store(3, Ordering::Release);
+        let e = finish(&store, session, false, &RecordedFeedback::default()).unwrap_err();
+        assert_eq!(e.category, "disk_write");
+        assert!(!e.message.contains("private_path"));
+        assert_eq!(store.entries(0).unwrap()[0].duration, 3.);
+        assert!(store.jobs().unwrap().is_empty());
+    }
+
     fn interrupted(store: &Store, canceled: bool) -> Journal {
         let j = Journal {
             id: id(),
@@ -1180,8 +1420,10 @@ mod recovery_tests {
         file.set_len(file.metadata().unwrap().len() + count * 4)
             .unwrap();
         drop(file);
-        repair_wav(&path).unwrap();
+        repair_wav(&path, j.channels).unwrap();
         Session {
+            signal: Arc::new(AtomicBool::new(false)),
+            watch: signal::Watch::new(Instant::now()),
             realtime: None,
             stream: None,
             samples: Arc::new(AtomicU64::new(count)),
@@ -1190,7 +1432,6 @@ mod recovery_tests {
             fault: Arc::new(AtomicU8::new(0)),
             writer: Some(std::thread::spawn(move || Ok(count))),
             journal: j,
-            start: Instant::now(),
         }
     }
     #[test]

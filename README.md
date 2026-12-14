@@ -25,7 +25,7 @@ You'll need an API key from a supported provider. There's no x-talk account or a
 3. Press **Ctrl+Alt+Space** (on a Mac, **Control+Option+Space**), talk, and press it again to stop. The microphone button works too.
 4. Paste! With automatic copying enabled, your transcript goes straight to the clipboard. You can also copy it from the app.
 
-For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**.
+For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**. With automatic copying on, a completion sound confirms each successful copy. A failed copy plays the error sound instead. If the clipboard is busy, use the Copy button in the warning to copy the saved result without another provider request.
 
 **Ctrl+Alt+Escape** (**Control+Option+Escape** on a Mac) cancels. Canceling a recording discards it; canceling processing keeps saved audio and text. Requests already sent to a provider may still incur charges.
 
@@ -59,7 +59,7 @@ On a Mac, x-talk asks for **Microphone** access the first time you record; allow
 
 Closing the window keeps x-talk in the tray (the menu bar on a Mac). Use **Quit** to exit, or change that behavior in **Settings → General**. Updates live there too. Versions before 1.5 need one manual upgrade; in-app downloads require public GitHub releases.
 
-If the start sound sneaks into your recording, try headphones or turn that cue off in **Delivery and Sounds**. There's no echo cancellation yet.
+If x-talk detects no microphone signal for about five seconds, it warns you in the app and tray and plays one short sound. Recording continues and the warning clears when sound returns. Headphones help keep the start and warning sounds out of your recording. **Delivery and Sounds** controls both cues.
 
 ## Your keys, your data
 
@@ -67,7 +67,7 @@ If the start sound sneaks into your recording, try headphones or turn that cue o
 
 - Audio goes to your chosen transcription provider. Cleanup sends your transcript and configured prompts/context to its provider. Their pricing, privacy, and retention policies apply.
 - Keys stay in **Windows Credential Manager**, or in your **login keychain** on a Mac (as passwords for `com.xander.xtalk`). The app doesn't load `.env` files.
-- Recordings and text stay under `%LOCALAPPDATA%\com.xander.xtalk` on Windows and `~/Library/Application Support/com.xander.xtalk` on a Mac. Audio retention is configurable. Deleting local recordings doesn't delete copies already sent to providers.
+- Recordings and text stay under `%LOCALAPPDATA%\com.xander.xtalk` on Windows and `~/Library/Application Support/com.xander.xtalk` on a Mac. Preview and confirm audio retention changes in Settings. Re-importing matching audio after it expires offers to restore it to the existing meeting without a provider request. Restored audio counts as the newest for retention. Deleting local recordings doesn't delete copies already sent to providers.
 - No built-in analytics or diagnostic uploads. Diagnostic logs are local, on by default, and exclude credentials, audio, transcript text, and filenames. Find or disable them in General. Review logs before sharing them.
 
 ## Found something weird?

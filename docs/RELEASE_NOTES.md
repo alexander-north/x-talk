@@ -10,6 +10,22 @@ x-talk now runs on Apple Silicon Macs with macOS 14.2 or later: dictation, impor
 
 **Mac support is new and hasn't had hands-on testing on real hardware yet.** Recording, system audio capture, permission prompts, shortcuts, the menu bar icon, start at login, Keychain access and updates were built and packaged by CI but not verified on a Mac. Because the app is only ad-hoc signed, macOS may ask again for microphone, system audio or Keychain access after an update. Please report problems with your macOS version and Mac model.
 
+# Dictation feedback and responsiveness
+
+- The silver-blue heart turns orange and gains two bright glints when recording. Look for it in the taskbar, tray and recorder navigation.
+- The pointer leaves a brief trail of gold and blue stars. The trail follows your reduced motion preference.
+- With automatic copying on, listen for a success sound when each selected result reaches the clipboard. A failed copy plays the error sound instead. Use Copy to get the saved text.
+- After about five seconds without microphone signal, x-talk warns you once in the app and tray and plays a short sound. Check mute and the selected input. Recording continues and the warning clears when the signal returns.
+- Stop shows processing sooner. Cleaned text appears faster, and long transcripts take less work to display.
+
+# Safer audio retention and meeting edits
+
+- Preview how many recordings and audio files a new retention limit would remove. Apply the change only when you're ready. Dictation and Meetings have separate limits.
+- Re-import a meeting whose audio expired to restore the sound after confirmation. The audio counts as newly retained. Your transcript, edits, brief and meeting date stay in place, with no new transcription request.
+- If the clipboard is busy, use Copy on the recorder to get your saved text. Successful retries stay successful when older job history expires.
+- Editing a turn's wording preserves its speaker when you undo a merge. Saving a date alone keeps a newly generated meeting title.
+- Meeting processing resumes after a failed update. The recorder stops polling for meeting status while idle.
+
 # x-talk: audible failures, faster libraries, safer long recordings
 
 This release fixes long real-time recordings, makes failures audible when x-talk is in the tray, and tightens privacy and the release pipeline.

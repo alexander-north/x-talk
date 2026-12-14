@@ -107,6 +107,42 @@ fn json_preserves_originals_and_union_coverage_after_corrections_and_chained_mer
 }
 
 #[test]
+fn undo_merge_restores_edited_speaker_assignments_in_review_and_json() {
+    let mut m = fixture();
+    m.correct(
+        "b",
+        Some(Correction {
+            text: None,
+            speaker: Some("C".into()),
+        }),
+    )
+    .unwrap();
+    m.merge("A", "B").unwrap();
+    m.merge("C", "B").unwrap();
+    let turns = export::project(&m).unwrap().transcript.unwrap().turns;
+    for turn in turns.into_iter().take(2) {
+        assert_eq!(turn.speaker_id, "B");
+        m.correct(
+            &turn.id,
+            Some(Correction {
+                text: Some("New wording".into()),
+                speaker: turn.correction.speaker,
+            }),
+        )
+        .unwrap();
+    }
+    m.undo_merge().unwrap();
+    m.undo_merge().unwrap();
+    let turns = export::project(&m).unwrap().transcript.unwrap().turns;
+    let package: serde_json::Value = serde_json::from_str(&export::json(&m).unwrap()).unwrap();
+    for (i, expected) in ["A", "C"].iter().enumerate() {
+        assert_eq!(turns[i].speaker_id, *expected);
+        assert_eq!(package["transcript"]["turns"][i]["speaker_id"], *expected);
+        assert_eq!(package["transcript"]["turns"][i]["text"], "New wording");
+    }
+}
+
+#[test]
 fn brief_staleness_tracks_content_and_generation_not_metadata() {
     let mut m = fixture();
     m.brief.content = Some(BriefContent {
@@ -766,4 +802,86 @@ fn pending_exports_keep_absent_transcript_explicit() {
         assert_eq!(exported["transcription_status"], "queued");
         assert!(exported["brief"]["content"].is_null());
     }
+}
+
+#[test]
+fn date_patch_leaves_generated_title_eligible_for_regeneration() {
+    let mut m = fixture();
+    m.title = "New generated title".into();
+    m.update_metadata(None, Some("2026-12-12")).unwrap();
+    assert_eq!(m.title, "New generated title");
+    assert!(!m.manual_title);
+    m.update_metadata(Some("Edited"), None).unwrap();
+    assert!(m.manual_title);
+    assert_eq!(m.meeting_date.unwrap().value, "2026-12-12");
+}
+
+#[test]
+fn restore_after_pruning_keeps_history_survives_rename_crash_and_refreshes_only_audio_age() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MeetingStore::open(dir.path()).unwrap();
+    let mut first = fixture();
+    first.added_at = "2025-01-01".into();
+    first.audio_hash = Some("matching".into());
+    first.name_speaker("A", "Taylor").unwrap();
+    let mut second = fixture();
+    second.added_at = "2025-02-01".into();
+    let audio = Audio {
+        assets: vec!["original.wav".into(), "prepared.m4a".into()],
+        download: "original.wav".into(),
+        prepared: Some("prepared.m4a".into()),
+    };
+    let make_files = |m: &Meeting| {
+        let folder = dir.path().join("audio").join(&m.id);
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in &audio.assets {
+            std::fs::write(folder.join(name), b"test").unwrap();
+        }
+        folder
+    };
+    let original = make_files(&first);
+    make_files(&second);
+    for m in [&mut first, &mut second] {
+        m.audio = Some(audio.clone());
+        store.insert(m.clone()).unwrap();
+    }
+    let plan = store.change_retention(Some(1), None).unwrap();
+    assert_eq!((plan.recordings, plan.files), (1, 2));
+    assert!(original.exists());
+    assert_eq!(store.retention().unwrap(), Some(50));
+    store.change_retention(Some(1), Some(plan.token)).unwrap();
+    assert!(!original.exists());
+    let mut imported = Meeting::new("Import".into(), SourceKind::Audio, None);
+    imported.attempt.stage = Stage::Importing;
+    let pending = make_files(&imported);
+    store.insert(imported.clone()).unwrap();
+    let offer = store
+        .complete_import(
+            &imported.id,
+            &imported.attempt.id,
+            audio,
+            "matching".into(),
+            25.,
+        )
+        .unwrap();
+    assert_eq!(offer.attempt.stage, Stage::RestorePending);
+    assert!(store.pending().unwrap().is_empty());
+    assert!(store.restore_audio(&offer.id, 0).is_err());
+    assert!(store.get(&second.id).unwrap().audio.is_some());
+    drop(store);
+    std::fs::rename(&pending, &original).unwrap();
+    let store = MeetingStore::open(dir.path()).unwrap();
+    assert!(pending.exists());
+    assert_eq!(
+        store.restore_audio(&offer.id, offer.revision).unwrap(),
+        first.id
+    );
+    assert!(store.get(&offer.id).is_err());
+    assert!(store.get(&second.id).unwrap().audio.is_none());
+    let saved = store.get(&first.id).unwrap();
+    assert_eq!(saved.added_at, first.added_at);
+    assert_eq!(saved.transcript.unwrap().names["A"], "Taylor");
+    assert!(saved.audio.is_some() && original.join("original.wav").exists());
+    assert!(store.pending().unwrap().is_empty());
+    assert_eq!(store.summaries().unwrap()[0].id, second.id);
 }

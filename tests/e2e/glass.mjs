@@ -6,11 +6,13 @@ import {execFileSync} from 'node:child_process';
 const command=(name,args={})=>browser.execute((n,a)=>window.__TAURI_INTERNALS__.invoke(n,a),name,args);
 const rejected=async(name,args={})=>browser.execute(async(n,a)=>{try{await window.__TAURI_INTERNALS__.invoke(n,a);return false;}catch{return true;}},name,args);
 const phase=()=>$('.glass-orb').getAttribute('data-phase');
-const source=path.resolve('.tmp/glass/synthetic.wav');
+const source=path.resolve('.tmp/glass/fixture/synthetic.wav');
 async function importRecording(complete=true){
  const previous=new Set((await command('history',{offset:0})).map(e=>e.id));
+ // The native reservation can clear before the canceled operation repaints.
+ await $('button=Import audio').waitForEnabled();
  await $('button=Import audio').click();
- execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',source],{timeout:40000});
+ execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',source],{timeout:90000});
  let entry;
  await browser.waitUntil(async()=>{entry=(await command('history',{offset:0})).find(e=>!previous.has(e.id));return !!entry;});
  if(complete){
@@ -25,7 +27,7 @@ describe('Warm glass recorder and serial processing',()=>{
  before(async()=>{
   const s=await command('state');if(!s.test_providers)throw Error('Isolated backend required');
   await command('save_settings',{settings:{...s.settings,theme:'day',transform:true,copy_raw:false,copy_transformed:false,sounds:{started:false,stopped:false,canceled:false,transcribed:false,transformed:false,failed:false}}});
-  mkdirSync('.tmp/glass',{recursive:true});
+  mkdirSync('.tmp/glass/fixture',{recursive:true});
   const wav=Buffer.alloc(44+24000*2);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(24000,24);wav.writeUInt32LE(48000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
   for(let i=0;i<24000;i++)wav.writeInt16LE(Math.round(4000*Math.sin(2*Math.PI*440*i/24000)),44+i*2);
   writeFileSync(source,wav);
@@ -57,6 +59,32 @@ describe('Warm glass recorder and serial processing',()=>{
    await browser.waitUntil(async()=>await browser.execute(()=>document.querySelector('.glass-orb canvas').toDataURL())!==firstFrame,{timeout:5000,timeoutMsg:'Idle animation did not advance with motion enabled'});
   }
   await browser.saveScreenshot('.tmp/glass/idle.png');
+ });
+ it('trails a bounded set of stars for the mouse only and goes idle on its own',async()=>{
+  const result=await browser.execute(()=>{
+   const target=document.querySelector('.app');
+   const trail=()=>[...target.querySelectorAll('.pointer-sparkle')];
+   const active=()=>trail().filter(s=>s.getAnimations().length);
+   const sweep=(pointerType,buttons)=>{
+    for(let i=0;i<36;i++)target.dispatchEvent(new PointerEvent('pointermove',{
+     pointerType,buttons,clientX:110+i*16,clientY:260+Math.sin(i*.23)*28
+    }));
+   };
+   target.dispatchEvent(new PointerEvent('pointerleave'));
+   sweep('touch',0);
+   sweep('mouse',1);
+   const ignored=active().length===0;
+   sweep('mouse',0);
+   const stars=active();
+   return {ignored,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
+    count:trail().length,active:stars.length,
+    decorative:stars.every(s=>getComputedStyle(s).pointerEvents==='none'&&s.getAttribute('aria-hidden')==='true')};
+  });
+  if(!result.ignored||!result.decorative||result.count>12)throw Error('Pointer trail must stay bounded and decorative');
+  if(result.reduced?result.active!==0:result.active===0)throw Error('Unexpected mouse effect '+JSON.stringify(result));
+  await browser.pause(500);
+  if(!await browser.execute(()=>[...document.querySelectorAll('.pointer-sparkle')].every(s=>
+   !s.getAnimations().length && Number(getComputedStyle(s).opacity)===0)))throw Error('Mouse trail stayed active after the pointer stopped');
  });
  it('imports into a locked transcription state and preserves audio on cancellation',async()=>{
   const entry=await importRecording(false);

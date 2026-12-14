@@ -26,7 +26,7 @@ pub(crate) fn asset(event: &str) -> Result<&'static [u8]> {
         "transformed" => Ok(include_bytes!(
             "../../assets/sounds/runtime/transformed.wav"
         )),
-        "failed" => Ok(include_bytes!("../../assets/sounds/runtime/failed.wav")),
+        "failed" | "mic_quiet" => Ok(include_bytes!("../../assets/sounds/runtime/failed.wav")),
         _ => Err(AppError::input("Unknown event sound.")),
     }
 }

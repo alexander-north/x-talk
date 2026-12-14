@@ -22,6 +22,7 @@ pub struct ImportPreview {
 }
 #[derive(Serialize)]
 pub struct View {
+    restore_title: Option<String>,
     meeting: export::MeetingExport,
     error: Option<String>,
     merges: usize,
@@ -30,6 +31,7 @@ pub struct View {
 fn view(m: Meeting) -> Result<View> {
     Ok(View {
         meeting: export::project(&m)?,
+        restore_title: m.restore.map(|offer| offer.title),
         error: m.attempt.error,
         merges: m.transcript.as_ref().map_or(0, |t| t.merges.len()),
         replacement: m.attempt.replacement,
@@ -265,13 +267,14 @@ async fn prepare_import(app: tauri::AppHandle, pending: PendingImport, m: Meetin
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
     Metadata {
-        title: String,
-        call_at: String,
+        title: Option<String>,
+        call_at: Option<String>,
     },
     Correct {
         turn: String,
         correction: Option<Correction>,
         speaker_name: Option<String>,
+        name_target: Option<String>,
     },
     Name {
         speaker: String,
@@ -301,22 +304,16 @@ pub async fn meeting_edit(
             .edit(&id, revision, move |m| {
                 match edit {
                     Edit::Metadata { title, call_at } => {
-                        if title.trim().is_empty()
-                            || title.len() > 500
-                            || (!call_at.is_empty() && MeetingDate::entered(&call_at).is_err())
-                        {
-                            return Err(AppError::input("Enter a title and valid meeting date."));
-                        }
-                        m.title = title.trim().into();
-                        m.manual_title = true;
-                        m.set_date(&call_at)?;
+                        m.update_metadata(title.as_deref(), call_at.as_deref())?;
                     }
                     Edit::Correct {
                         turn,
                         correction,
                         speaker_name,
+                        name_target,
                     } => {
-                        let speaker = correction.as_ref().and_then(|c| c.speaker.clone());
+                        let speaker = name_target
+                            .or_else(|| correction.as_ref().and_then(|c| c.speaker.clone()));
                         m.correct(&turn, correction)?;
                         if let Some(name) = speaker_name {
                             m.name_speaker(
@@ -487,11 +484,24 @@ pub async fn meeting_retention(app: tauri::AppHandle) -> Result<Option<u32>> {
     blocking(move || app.state::<AppState>().meetings.retention()).await
 }
 #[tauri::command]
-pub async fn meeting_set_retention(app: tauri::AppHandle, count: Option<u32>) -> Result<()> {
-    let handle = app.clone();
-    blocking(move || handle.state::<AppState>().meetings.set_retention(count)).await?;
+pub async fn meeting_restore(
+    app: tauri::AppHandle,
+    id: String,
+    revision: u64,
+    confirmed: bool,
+) -> Result<String> {
+    if !confirmed {
+        return Err(AppError::input("Confirm audio restoration first."));
+    }
+    let state = app.state::<AppState>();
+    let _activity = state.worker_activity.read().await;
+    if state.shutting_down.load(Ordering::Acquire) {
+        return Err(AppError::input("Application is closing."));
+    }
+    let store = state.meetings.clone();
+    let restored = blocking(move || store.restore_audio(&id, revision)).await?;
     changed(&app);
-    Ok(())
+    Ok(restored)
 }
 
 #[derive(Serialize)]
@@ -899,10 +909,15 @@ pub fn start_worker(
                 _ = state.meetings_wake.notified() => {},
                 _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {},
             }
-            if state.shutting_down.load(Ordering::Acquire) {
+            // An update holds the write lock and can roll back shutdown on failure.
+            // Never retire this worker on a temporary shutdown request.
+            let _activity = state.worker_activity.read().await;
+            if state.exit_ready.load(Ordering::Acquire) {
                 break;
             }
-            let _activity = state.worker_activity.read().await;
+            if state.shutting_down.load(Ordering::Acquire) {
+                continue;
+            }
             if let Ok(meetings) = worker.store.pending() {
                 for m in meetings {
                     if state.shutting_down.load(Ordering::Acquire) {

@@ -150,20 +150,51 @@ impl Worker {
         self.feedback.changed();
         Ok(())
     }
-    async fn deliver(&self, j: &mut Job, text: &str, enabled: bool) -> Result<()> {
-        if j.eligible && j.kind == "initial" && enabled {
+    async fn deliver(
+        &self,
+        j: &mut Job,
+        text: &str,
+        kind: &str,
+        sound_context: Option<u64>,
+    ) -> Result<()> {
+        let raw = j.eligible && j.kind == "initial" && j.snapshot.copy_raw;
+        let cleaned = j.snapshot.preset.is_some() && auto_copy(j);
+        let attempted = if kind == "transcript" { raw } else { cleaned };
+        let mut cue = if kind == "transcript" {
+            "transcribed"
+        } else {
+            "transformed"
+        };
+        if attempted {
             tracing::info!(job_id = j.id, "clipboard_delivery_started");
+            j.delivery_kind = Some(kind.into());
             j.delivery = "writing".into();
             self.store.checkpoint(j)?;
+            let started = std::time::Instant::now();
             j.delivery = match self.clipboard.copy(text).await {
                 Ok(()) => "copied",
-                Err(_) => "copy_failed",
+                Err(_) => {
+                    cue = "failed";
+                    "copy_failed"
+                }
             }
             .into();
+            tracing::info!(
+                job_id = j.id,
+                kind,
+                status = j.delivery,
+                duration_ms = started.elapsed().as_millis() as u64,
+                "clipboard_attempt_finished"
+            );
         } else if j.delivery != "copied" && j.delivery != "copy_failed" {
             j.delivery = "manual_only".into();
         }
         self.store.checkpoint(j)?;
+        // During automatic delivery, only announce stages that actually wrote
+        // (or tried to write). Manual-only jobs retain their completion cues.
+        if attempted || (!raw && !cleaned) {
+            self.feedback.sound_in_context(cue, sound_context);
+        }
         Ok(())
     }
     pub async fn process(&self, j: &mut Job) -> Result<()> {
@@ -235,8 +266,7 @@ impl Worker {
             .into();
             j.realtime = None;
             self.store.transcript(j, text.clone(), Some(elapsed_ms))?;
-            self.deliver(j, &text, j.snapshot.copy_raw).await?;
-            self.feedback.sound_in_context("transcribed", sound_context);
+            self.deliver(j, &text, "transcript", sound_context).await?;
             self.feedback.changed();
         }
         if j.stage != "ready" && j.kind != "transcribe" && (j.snapshot.preset.is_some()) {
@@ -267,8 +297,7 @@ impl Worker {
                 text.clone(),
                 Some(stage_started.elapsed().as_millis() as u64),
             )?;
-            self.deliver(j, &text, auto_copy(j)).await?;
-            self.feedback.sound_in_context("transformed", sound_context);
+            self.deliver(j, &text, "transformed", sound_context).await?;
             self.feedback.changed();
         }
         self.stage(j, "ready").await?;

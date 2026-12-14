@@ -52,6 +52,7 @@ fn main() {
     let mut hash = 0xcbf29ce484222325;
     for path in [
         "src",
+        "icons",
         "migrations",
         "permissions",
         "capabilities",

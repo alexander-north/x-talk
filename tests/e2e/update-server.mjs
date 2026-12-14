@@ -8,6 +8,10 @@ http.createServer((request,response)=>{
  const mode=existsSync(modeFile)?readFileSync(modeFile,'utf8').trim():'unavailable';
  if(mode==='unavailable'){response.writeHead(503).end();return;}
  if(request.url==='/installer.exe'){
+  if(mode==='slow-failure'){
+   setTimeout(()=>response.writeHead(503).end(),11500);
+   return;
+  }
   const file=path.join(directory,`x-talk_${version}_x64-setup.exe`);
   const bytes=existsSync(file)?readFileSync(file):Buffer.from('MZinvalid fixture');
   if(mode==='tampered')bytes[bytes.length-1]^=1;

@@ -12,18 +12,10 @@ export const tailText: Action<HTMLDivElement, string> = (node, initial) => {
   const style = getComputedStyle(node);
   const height = node.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
   if (node.clientWidth === 0 || height <= 0) return;
-  span.textContent = text;
-  if (span.offsetHeight <= height) return;
-  // Grapheme boundaries avoid splitting surrogate pairs, accents, or emoji sequences.
-  const starts = Array.from(new Intl.Segmenter(undefined, {granularity:'grapheme'}).segment(text), part => part.index);
-  let lo = 0, hi = starts.length;
-  const suffix = (count:number) => count ? '… ' + text.slice(starts[starts.length-count]).trimStart() : '…';
-  while (lo < hi) {
-   const count = Math.ceil((lo + hi) / 2);
-   span.textContent = suffix(count);
-   if (span.offsetHeight <= height) lo = count; else hi = count - 1;
-  }
-  span.textContent = suffix(lo);
+  span.textContent = fittingTail(text, value => {
+   span.textContent = value;
+   return span.offsetHeight <= height;
+  });
  }
  const observer = new ResizeObserver(fit);
  observer.observe(node);
@@ -31,7 +23,34 @@ export const tailText: Action<HTMLDivElement, string> = (node, initial) => {
  document.fonts.addEventListener('loadingdone', fit);
  fit();
  return {
-  update(value) { text = value; fit(); },
+  update(value) { if (value !== text) { text = value; fit(); } },
   destroy() { destroyed = true; observer.disconnect(); document.fonts.removeEventListener('loadingdone', fit); span.remove(); }
  };
 };
+
+// Find a suffix just larger than the card before measuring individual
+// graphemes. Long dictations should never require laying out pages of text.
+const segmenter = new Intl.Segmenter(undefined, {granularity:'grapheme'});
+export function fittingTail(text:string, fits:(candidate:string)=>boolean):string {
+ let sample = text;
+ if (text.length > 512) {
+  const segments = segmenter.segment(text);
+  for (let size=512; size<text.length; size*=2) {
+   const start = segments.containing(text.length-size)?.index ?? 0;
+   const candidate = text.slice(start);
+   if (!fits(candidate)) {
+    sample = candidate;
+    break;
+   }
+  }
+ }
+ if (sample === text && fits(text)) return text;
+ const starts = Array.from(segmenter.segment(sample), part => part.index);
+ let lo = 0, hi = starts.length;
+ const suffix = (count:number) => count ? '\u2026 ' + sample.slice(starts[starts.length-count]).trimStart() : '\u2026';
+ while (lo < hi) {
+  const count = Math.ceil((lo + hi) / 2);
+  if (fits(suffix(count))) lo = count; else hi = count - 1;
+ }
+ return suffix(lo);
+}

@@ -214,6 +214,8 @@ fn transcript_retry_preserves_old_transform_and_manual_metadata() {
 struct Fakes {
     events: Mutex<Vec<String>>,
     copy_fail: bool,
+    fail_raw_copy: bool,
+    fail_final_copy: bool,
     transform_fail: bool,
     asynchronous: bool,
     /// Retained audio exceeds the import size limit but is otherwise valid.
@@ -289,7 +291,10 @@ impl TransformationProvider for Fakes {
 impl ClipboardWriter for Fakes {
     async fn copy(&self, text: &str) -> Result<()> {
         self.events.lock().unwrap().push(format!("copy:{text}"));
-        if self.copy_fail {
+        if self.copy_fail
+            || (self.fail_raw_copy && text == "raw words")
+            || (self.fail_final_copy && text == "clean words")
+        {
             Err(AppError::input("busy"))
         } else {
             Ok(())
@@ -551,6 +556,11 @@ async fn clipboard_failure_is_separate_and_no_stage_repeats() {
     let jobs = all(&s);
     assert_eq!(jobs[0].status, "complete");
     assert_eq!(jobs[0].delivery, "copy_failed");
+    assert_eq!(f.events.lock().unwrap().last().unwrap(), "sound:failed");
+    assert_eq!(
+        s.job_views().unwrap()[0].delivery_kind.as_deref(),
+        Some("transcript")
+    );
     assert_eq!(
         f.events
             .lock()
@@ -1530,6 +1540,19 @@ async fn staged_copy_respects_both_toggles_and_eligibility() {
                         expected.push("copy:clean words");
                     }
                     assert_eq!(copies, expected);
+                    let cues: Vec<_> = events
+                        .iter()
+                        .filter(|e| e.starts_with("sound:"))
+                        .map(String::as_str)
+                        .collect();
+                    let mut expected_cues = vec![];
+                    if expected.is_empty() || raw {
+                        expected_cues.push("sound:transcribed");
+                    }
+                    if transform && (expected.is_empty() || cleaned) {
+                        expected_cues.push("sound:transformed");
+                    }
+                    assert_eq!(cues, expected_cues);
                     assert_eq!(
                         all(&s)[0].delivery,
                         if expected.is_empty() {
@@ -1563,6 +1586,91 @@ async fn failed_intermediate_copy_does_not_prevent_transformation_or_repeat_prov
     );
     assert_eq!(all(&s)[0].status, "complete");
     assert_eq!(all(&s)[0].delivery, "copy_failed");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.starts_with("sound:"))
+            .collect::<Vec<_>>(),
+        ["sound:failed", "sound:failed"]
+    );
+    assert_eq!(
+        s.job_views().unwrap()[0].delivery_kind.as_deref(),
+        Some("transformed")
+    );
+}
+
+#[tokio::test]
+async fn raw_copy_failure_then_cleaned_success_announces_each_outcome() {
+    let (_d, s) = store();
+    admit(&s, "initial", true);
+    let f = Arc::new(Fakes {
+        fail_raw_copy: true,
+        ..Fakes::default()
+    });
+    worker(s.clone(), f.clone()).drain().await.unwrap();
+    let jobs = s.job_views().unwrap();
+    assert_eq!(jobs[0].delivery, "copied");
+    assert_eq!(jobs[0].delivery_kind.as_deref(), Some("transformed"));
+    let events = f.events.lock().unwrap();
+    let order: Vec<_> = events
+        .iter()
+        .map(String::as_str)
+        .filter(|e| e.starts_with("copy:") || e.starts_with("sound:"))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "copy:raw words",
+            "sound:failed",
+            "copy:clean words",
+            "sound:transformed"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn failed_final_copy_after_successful_raw_copy_identifies_the_saved_result() {
+    let (_d, s) = store();
+    let entry = admit(&s, "initial", true);
+    let f = Arc::new(Fakes {
+        fail_final_copy: true,
+        ..Fakes::default()
+    });
+    let w = worker(s.clone(), f.clone());
+    w.drain().await.unwrap();
+    w.drain().await.unwrap();
+    let jobs = s.job_views().unwrap();
+    assert_eq!(jobs[0].delivery, "copy_failed");
+    assert_eq!(jobs[0].delivery_kind.as_deref(), Some("transformed"));
+    assert_eq!(
+        s.entry(&entry.id).unwrap().transformed.as_deref(),
+        Some("clean words")
+    );
+    let events = f.events.lock().unwrap();
+    let copies: Vec<_> = events
+        .iter()
+        .map(String::as_str)
+        .filter(|e| e.starts_with("copy:"))
+        .collect();
+    assert_eq!(copies, ["copy:raw words", "copy:clean words"]);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.starts_with("sound:"))
+            .collect::<Vec<_>>(),
+        ["sound:transcribed", "sound:failed"]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.starts_with("transcribe:"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.as_str() == "transform").count(),
+        1
+    );
 }
 
 struct WaitingProvider {
@@ -1703,4 +1811,66 @@ fn serial_admission_accounts_for_reservations_jobs_and_cancellation() {
     store.cancel_processing().unwrap();
     store.ensure_processing_idle().unwrap();
     assert!(store.next().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn retention_preview_is_read_only_and_revalidates_the_files_on_apply() {
+    let (_dir, s) = store();
+    let worker = worker(s.clone(), Arc::new(Fakes::default()));
+    let first = admit(&s, "initial", false);
+    let original = s.path(first.audio.as_ref().unwrap()).unwrap();
+    worker.drain().await.unwrap();
+    admit(&s, "initial", false);
+    worker.drain().await.unwrap();
+    let proposal = s.change_retention(Some(1), None).unwrap();
+    assert_eq!((proposal.recordings, proposal.files), (1, 1));
+    assert!(original.exists());
+    assert_eq!(s.settings().unwrap().keep_audio, Some(100));
+    s.pin_audio(&first.id).unwrap();
+    assert!(s.change_retention(Some(1), Some(proposal.token)).is_err());
+    assert_eq!(s.settings().unwrap().keep_audio, Some(100));
+    assert_eq!(s.change_retention(Some(1), None).unwrap().protected, 1);
+    s.lease(&first.id, false).unwrap();
+    let fresh = s.change_retention(Some(1), None).unwrap();
+    s.change_retention(Some(1), Some(fresh.token)).unwrap();
+    assert!(!original.exists());
+    assert_eq!(
+        s.entry(&first.id).unwrap().transcript.as_deref(),
+        Some("raw words")
+    );
+}
+
+#[tokio::test]
+async fn failed_job_stays_superseded_after_success_ages_out_and_restart() {
+    let (dir, s) = store();
+    let e = admit(&s, "initial", false);
+    let mut failure = s.next().unwrap().unwrap();
+    failure.status = "failed".into();
+    s.checkpoint(&failure).unwrap();
+    s.retry(&e.id, e.revision, "transcribe", snapshot(false))
+        .unwrap();
+    worker(s.clone(), Arc::new(Fakes::default()))
+        .drain()
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        let entry = Entry::new(id(), "import", "Synthetic".into(), None, 1., 0);
+        s.interrupted_entry(entry.clone()).unwrap();
+        let mut job = Job::new(entry.id, "import", snapshot(false), false);
+        job.status = "complete".into();
+        insert_job(&s, job);
+    }
+    s.retention().unwrap();
+    drop(s);
+    let reopened = Store::open(dir.path()).unwrap();
+    assert!(reopened
+        .job_views()
+        .unwrap()
+        .iter()
+        .all(|j| j.entry_id != e.id));
+    assert!(all(&reopened).iter().any(|j| j.id == failure.id));
+    assert_eq!(
+        reopened.entry(&e.id).unwrap().transcript.as_deref(),
+        Some("raw words")
+    );
 }

@@ -83,6 +83,8 @@ Record the commands, operating system, build identity, and outcome. Test counts 
 
 Use `npm run desktop:ui` for full-fidelity UI refinement in a native development window. `scripts/dev-ui.mjs` runs `scripts/dev-ui.ps1` on Windows, which selects the optional project-local Node runtime, verifies media checksums, enables debug test providers and sets persistent data under `.tmp/ui-dev/data`. `src-tauri/tauri.ui-dev.conf.json` gives it a separate app identity and visible development title. The installed app can remain running. Frontend changes reload through Vite; Rust changes rebuild and restart. This is an interactive workspace, not a disposable acceptance-test profile. Provider output/credentials are synthetic, but capture, clipboard and playback still have real desktop effects. Use the isolated acceptance suites below for repeatable verification.
 
+The heart artwork lives in `src/assets/heart.svg` and `src/assets/heart-recording.svg`. After artwork changes run `npm run tauri -- icon src/assets/heart.svg -o .tmp/heart` and repeat with `heart-recording` for both input and output. Copy the idle `icon.ico` and both `128x128.png` files to `src-tauri/icons/` as `icon.ico`, `icon.png` and `recording.png` respectively. The native progress test checks both Windows icon sizes and the rail through Start and normal Stop.
+
 ## Native test modes and isolation
 
 The authoritative mode selection is [wdio.conf.mjs](../tests/e2e/wdio.conf.mjs). Inspect it before choosing `--spec` or changing test variables.
@@ -96,6 +98,10 @@ The authoritative mode selection is [wdio.conf.mjs](../tests/e2e/wdio.conf.mjs).
 | Updater acceptance | `XTALK_E2E_UPDATES=1` | Isolated feed/signature fixtures; actual installer handoff only in disposable hosted CI |
 | Installer lifecycle | `upgrade.mjs`, `seed_upgrade.py`, workflow | Disposable hosted CI profile only; never spoof `GITHUB_ACTIONS` locally to bypass its guard |
 | Live providers | Ignored tests in `src-tauri/tests/live.rs`; optional `XTALK_E2E_LIVE` smoke path | Billable requests and external data transfer; require explicit authorization and suitable fixtures |
+
+`tests/e2e/feedback.mjs` runs in the isolated Stop suite. Only that spec replaces captured frames at the writer with seven seconds of silence followed by a tone and simulates an automatic clipboard failure for the cleaned result. It still opens the real microphone and exercises Windows sound playback, the clipboard and normal Stop. Use `recording.mjs` for unmodified microphone capture.
+
+For repeatable local media timings run `cargo test --manifest-path src-tauri/Cargo.toml --release --locked --test media benchmark_dictation_media -- --ignored --nocapture`. It uses generated mono WAV files and reports median inspection, batch preparation and validation times. Preparation includes validation. These measurements exclude the UI, microphone and provider.
 
 `tests/e2e/realtime.mjs` joins the full capture suite and checks the native live preview, final text after normal Stop, and Cancel with isolated providers. The ignored `realtime_elevenlabs` test accepts an explicitly permitted 16-bit PCM WAV via `XTALK_LIVE_AUDIO`, streams it at microphone pace, and reports Stop-to-final latency. Keep its fixture at most 60 seconds; output goes to `.tmp/`. It uses the existing opt-in live-test credential loader. Do not run it without authorization for a billable ElevenLabs request.
 

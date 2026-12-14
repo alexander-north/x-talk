@@ -336,3 +336,114 @@ async fn shared_decode_preserves_unfiltered_validation_for_every_upload_mode() {
     }
     assert_eq!(std::fs::read(source).unwrap(), original);
 }
+
+/// Same local paths as batch preparation and real-time Stop. No microphone or network.
+#[tokio::test]
+#[ignore = "local synthetic dictation latency benchmark"]
+async fn benchmark_dictation_media() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let media = tools();
+    let source = dir.path().join("capture.wav");
+    for seconds in [10, 300] {
+        let mut wav = hound::WavWriter::create(
+            &source,
+            hound::WavSpec {
+                sample_rate: 48000,
+                channels: 1,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        let tone: Vec<_> = (0..48000)
+            .map(|t| (t as f32 * std::f32::consts::TAU * 440. / 48000.).sin() * 0.2)
+            .collect();
+        for _ in 0..seconds {
+            for v in &tone {
+                wav.write_sample(*v).unwrap();
+            }
+        }
+        wav.finalize().unwrap();
+        let upload = dir.path().join("upload");
+        let mut times = [vec![], vec![], vec![]];
+        for _ in 0..if seconds == 10 { 9 } else { 5 } {
+            let start = Instant::now();
+            let info = media.inspect(&source).await.unwrap();
+            times[0].push(start.elapsed().as_micros());
+            assert_eq!(info.duration, f64::from(seconds));
+            let start = Instant::now();
+            media.prepare(&source, &upload, &snap()).await.unwrap();
+            times[1].push(start.elapsed().as_micros());
+            let start = Instant::now();
+            x_talk::media::validate_pcm(&upload.join("decoded.wav")).unwrap();
+            times[2].push(start.elapsed().as_micros());
+        }
+        let medians = times.map(|mut t| {
+            t.sort_unstable();
+            t[t.len() / 2]
+        });
+        println!("{seconds}s median microseconds [inspect, prepare incl validation, validate] {medians:?}");
+    }
+}
+
+#[test]
+fn pcm_checks_the_whole_tail_and_preserves_the_signal_threshold() {
+    use x_talk::media::validate_pcm;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decoded.wav");
+    for amplitude in [0i16, 1, -1, 2, -2, i16::MIN] {
+        let mut wav = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                sample_rate: 24000,
+                channels: 1,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..20000 {
+            wav.write_sample(0i16).unwrap();
+        }
+        wav.write_sample(amplitude).unwrap();
+        wav.finalize().unwrap();
+        assert_eq!(validate_pcm(&path).is_ok(), amplitude.unsigned_abs() >= 2);
+    }
+    fixture(&path, &[(2., 0.1)]);
+    let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.set_len(f.metadata().unwrap().len() - 2).unwrap();
+    assert!(validate_pcm(&path).is_err());
+}
+
+#[tokio::test]
+async fn native_float_wav_inspection_rejects_torn_frames_without_starting_ffprobe() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("capture.wav");
+    let mut media = tools();
+    media.ffprobe = dir.path().join("unavailable");
+    for channels in [1, 2] {
+        let mut wav = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                sample_rate: 48000,
+                channels,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for _ in 0..48000 * u32::from(channels) {
+            wav.write_sample(0.1f32).unwrap();
+        }
+        wav.finalize().unwrap();
+        assert_eq!(media.inspect(&path).await.unwrap().duration, 1.);
+        assert!(
+            media.probe(&path).await.is_err(),
+            "Imports must still require FFprobe"
+        );
+        let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_len(f.metadata().unwrap().len() - 1).unwrap();
+        assert!(media.inspect(&path).await.is_err());
+    }
+}

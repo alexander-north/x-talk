@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import {browser,$,expect} from '@wdio/globals';
 import {writeFileSync,readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -46,6 +47,19 @@ describe('Native signed updater',()=>{
   }
   const s=await command('state');if(s.settings.check_updates)throw Error('Failed update lost preference');
   await command('save_settings',{settings:{...s.settings,theme:'night'}});
+ });
+ it('continues processing meetings after a slow update failure',async()=>{
+  mode('slow-failure');
+  await command('check_update');
+  const rejected=await browser.execute(async()=>{
+   try{await window.__TAURI_INTERNALS__.invoke('install_update',{confirmed:true});return false;}
+   catch{return true;}
+  });
+  if(!rejected)throw Error('Failed download should be rejected');
+  const path=fileURLToPath(new URL('../../src-tauri/tests/fixtures/meeting-two-tracks.mkv',import.meta.url));
+  const {token}=await command('meeting_preview',{path});
+  const id=await command('meeting_import',{token});
+  await browser.waitUntil(async()=>(await command('meeting_get',{id})).meeting.transcription_status==='complete',{timeout:30000});
  });
  it('hands a verified installer to NSIS and restarts the production app',async function(){
   if(process.env.XTALK_UPDATE_INSTALL!=='1'){this.skip();return;}

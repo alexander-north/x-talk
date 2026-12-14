@@ -1,7 +1,7 @@
 import type {OrbPhase} from './recorder-state';
 const tau=Math.PI*2;
 const random=(seed:number)=>{const x=Math.sin(seed*127.1+311.7)*43758.5453;return x-Math.floor(x);};
-function star(c:CanvasRenderingContext2D,x:number,y:number,r:number){
+export function star(c:CanvasRenderingContext2D,x:number,y:number,r:number){
  c.beginPath();c.moveTo(x,y-r);c.quadraticCurveTo(x+r*.15,y-r*.15,x+r,y);c.quadraticCurveTo(x+r*.15,y+r*.15,x,y+r);c.quadraticCurveTo(x-r*.15,y+r*.15,x-r,y);c.quadraticCurveTo(x-r*.15,y-r*.15,x,y-r);c.fill();
 }
 /** A single bounded canvas keeps the glass, spectral halo and particles in one composited layer. */

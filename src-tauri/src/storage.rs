@@ -9,7 +9,7 @@ type Work = Box<dyn FnOnce(&mut Connection) + Send>;
 const RETAINED_AUDIO: &str = "SELECT document FROM entries \
      WHERE deleting=0 AND json_extract(document,'$.audio') IS NOT NULL";
 /// Entries still holding audio outside the newest ?1 live entries.
-const AUDIO_BEYOND_RETENTION: &str = "SELECT document FROM entries \
+const AUDIO_BEYOND_RETENTION: &str = "SELECT id FROM entries \
      WHERE deleting=0 AND json_extract(document,'$.audio') IS NOT NULL \
      AND seq NOT IN (SELECT seq FROM entries WHERE deleting=0 ORDER BY seq DESC LIMIT ?1)";
 /// Completed and discarded jobs kept after retention.
@@ -526,7 +526,7 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
     fn visible_jobs<T: serde::de::DeserializeOwned + Send + 'static>(&self) -> Result<Vec<T>> {
         self.call(|db| {
             let mut q = db.prepare(
-                "SELECT document FROM jobs WHERE status NOT IN ('complete','discarded') \
+                "SELECT document FROM jobs WHERE (status NOT IN ('complete','discarded') AND (status NOT IN ('failed','canceled') OR json_extract(document,'$.superseded') IS NULL)) \
                  OR seq IN (SELECT seq FROM jobs WHERE status='complete' ORDER BY seq DESC LIMIT 100) \
                  ORDER BY seq",
             )?;
@@ -930,32 +930,73 @@ Ok(())}
         }
     }
     pub fn retention(&self) -> Result<()> {
-        let keep = self.settings()?.keep_audio;
-        self.call(move |db| {
+        self.retention_pass(None).map(|_| ())
+    }
+
+    pub fn change_retention(
+        &self,
+        limit: Option<u32>,
+        confirmation: Option<String>,
+    ) -> Result<RetentionPreview> {
+        self.retention_pass(Some((limit, confirmation)))
+    }
+
+    fn retention_pass(
+        &self,
+        change: Option<(Option<u32>, Option<String>)>,
+    ) -> Result<RetentionPreview> {
+        let applying = !matches!(change, Some((_, None)));
+        let preview = self.call(move |db| {
             let tx = db.transaction()?;
+            let document: String = tx.query_row(
+                "SELECT document FROM settings WHERE id=1", [], |r| r.get(0),
+            )?;
+            let mut settings: Settings = serde_json::from_str(&document)?;
+            let keep = change.as_ref().map_or(settings.keep_audio, |(limit, _)| *limit);
+            let mut candidates = Vec::new();
+            let mut protected = 0;
             if let Some(keep) = keep {
-                let mut list = Vec::new();
-                {
-                    let mut q = tx.prepare(AUDIO_BEYOND_RETENTION)?;
-                    for row in q.query_map([keep], |r| r.get::<_, String>(0))? {
-                        list.push(serde_json::from_str::<Entry>(&row?)?);
-                    }
-                }
-                for mut e in list {
+                let mut q = tx.prepare(AUDIO_BEYOND_RETENTION)?;
+                for row in q.query_map([keep], |r| r.get::<_, String>(0))? {
+                    let id = row?;
                     let pinned: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM jobs WHERE entry_id=?1 AND status IN ('queued','running','canceling','paused','unknown','canceled')) \
+                        "SELECT EXISTS(SELECT 1 FROM jobs WHERE entry_id=?1 AND status IN ('queued','running','canceling','paused','unknown','canceled'))
                          OR EXISTS(SELECT 1 FROM audio_leases WHERE entry_id=?1)",
-                        [&e.id],
-                        |r| r.get(0),
+                        [&id], |r| r.get(0),
                     )?;
-                    if !pinned {
-                        if let Some(path) = e.audio.take() {
-                            tx.execute("INSERT OR IGNORE INTO file_gc VALUES(?1)", [path])?;
-                            write_entry(&tx, &mut e)?;
-                        }
+                    if pinned {
+                        protected += 1;
+                    } else {
+                        candidates.push((id, 1));
                     }
                 }
             }
+            let preview = RetentionPreview::new("dictation", keep, &mut candidates, protected)?;
+            if let Some((limit, confirmation)) = change {
+                let Some(token) = confirmation else { return Ok(preview) };
+                preview.verify(&token)?;
+                settings.keep_audio = limit;
+                settings.revision += 1;
+                tx.execute(
+                    "UPDATE settings SET document=?1 WHERE id=1",
+                    [serde_json::to_string(&settings)?],
+                )?;
+            }
+            for (id, _) in candidates {
+                let mut e = read_entry(&tx, &id)?;
+                if let Some(path) = e.audio.take() {
+                    tx.execute("INSERT OR IGNORE INTO file_gc VALUES(?1)", [path])?;
+                    write_entry(&tx, &mut e)?;
+                }
+            }
+            // Preserve canceled audio pins and failure evidence, but never let
+            // an older outcome resurface when its successful retry ages out.
+            tx.execute(
+                "UPDATE jobs SET document=json_set(document,'$.superseded',1)
+                 WHERE status IN ('failed','canceled') AND json_extract(document,'$.superseded') IS NULL
+                   AND EXISTS (SELECT 1 FROM jobs newer WHERE newer.entry_id=jobs.entry_id
+                               AND newer.status='complete' AND newer.seq>jobs.seq)", [],
+            )?;
             // Finished jobs carry full snapshots and inputs; keep only recent history.
             tx.execute(
                 "DELETE FROM jobs WHERE status IN ('complete','discarded') AND seq <= \
@@ -963,9 +1004,12 @@ Ok(())}
                 [FINISHED_JOBS_KEPT],
             )?;
             tx.commit()?;
-            Ok(())
+            Ok(preview)
         })?;
-        self.reconcile()
+        if applying {
+            self.reconcile()?;
+        }
+        Ok(preview)
     }
     pub fn path(&self, relative: &str) -> Result<PathBuf> {
         let p = Path::new(relative);
