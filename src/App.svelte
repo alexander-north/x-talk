@@ -19,6 +19,7 @@
   import ToastHost from './components/ToastHost.svelte';
   import RecordingOutline from './components/RecordingOutline.svelte';
   import { notify } from './notifications';
+  import { formatShortcut, shortcutTitle } from './shortcuts';
   let recorderMode = $state<'dictation' | 'meeting'>('dictation');
   let meetingBusy = $state(false);
   let meetingImport = $state(false),
@@ -514,9 +515,13 @@
         </div>
         <div class="shortcut-hints">
           {#if snapshot.settings.shortcuts.toggle}<span
-              ><kbd>{snapshot.settings.shortcuts.toggle}</kbd> record / stop</span
+              ><kbd title={shortcutTitle(snapshot.settings.shortcuts.toggle)}
+                >{formatShortcut(snapshot.settings.shortcuts.toggle)}</kbd
+              > record / stop</span
             >{/if}{#if snapshot.settings.shortcuts.cancel}<span
-              ><kbd>{snapshot.settings.shortcuts.cancel}</kbd> cancel</span
+              ><kbd title={shortcutTitle(snapshot.settings.shortcuts.cancel)}
+                >{formatShortcut(snapshot.settings.shortcuts.cancel)}</kbd
+              > cancel</span
             >{/if}
         </div>
       </div>{/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack, tick } from 'svelte';
   import { notify } from '../notifications';
+  import { isMac } from '../platform';
   import { api, message, elapsedTime } from '../ipc';
   import type { AppState, Transformation, Settings } from '../types';
   import {
@@ -280,7 +281,7 @@
           ></select
         ></label
       >
-      {#each [['topmost', 'Always on top'], ['autostart', 'Start at Windows login in the tray'], ['close_to_tray', 'Keep running when the window is closed']] as [field, label]}<label
+      {#each [['topmost', 'Always on top'], ['autostart', isMac ? 'Start at login in the menu bar' : 'Start at Windows login in the tray'], ['close_to_tray', 'Keep running when the window is closed']] as [field, label]}<label
           class="check"
           ><input
             type="checkbox"
@@ -379,7 +380,7 @@
       />
     {:else if section === 'API Keys'}
       <p class="help">
-        Keys are stored in Windows Credential Manager. Adding a key enables that provider in the model
+        Keys are stored in {isMac ? 'your macOS login keychain' : 'Windows Credential Manager'}. Adding a key enables that provider in the model
         pickers. OpenAI uses one key for speech and transformations.
       </p>
       <div class="credential-list">

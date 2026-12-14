@@ -4,6 +4,7 @@
   import { meetings, captureStatus, type MonitorStatus } from '../../meetings/ipc';
   import { duration, message } from '../../ipc';
   import { notify } from '../../notifications';
+  import { isMac } from '../../platform';
   $effect(() => {
     if (error) notify(error, true);
   });
@@ -236,7 +237,7 @@
             onchange={(event) => changeDevice(true, event)}
             disabled={!microphone || $captureStatus.finalizing || busy}
             aria-label="Meeting microphone"
-            ><option value="">Windows default microphone</option>{#each devices.microphones as d}<option
+            ><option value="">{isMac ? 'System default microphone' : 'Windows default microphone'}</option>{#each devices.microphones as d}<option
                 value={d.id}>{d.name}</option
               >{/each}</select
           >
@@ -261,7 +262,7 @@
             onchange={(event) => changeDevice(false, event)}
             disabled={!system || $captureStatus.finalizing || busy}
             aria-label="Meeting system output"
-            ><option value="">Windows default output</option>{#each devices.outputs as d}<option value={d.id}
+            ><option value="">{isMac ? 'System default output' : 'Windows default output'}</option>{#each devices.outputs as d}<option value={d.id}
                 >{d.name}</option
               >{/each}</select
           >
