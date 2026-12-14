@@ -1,3 +1,11 @@
+# OpenRouter for dictation and cleanup
+
+- **Use one OpenRouter key for dictation and cleanup.** Add it under Settings → API Keys, then choose OpenRouter under Providers and Transformation.
+- **Dictation models:** GPT Transcribe, Whisper Large v3, Whisper 1 and ElevenLabs Scribe v2. **Cleanup models:** GPT-6 Luna and GPT-6.2 Sol.
+- Uploads through OpenRouter are limited to 25 MB, so very long recordings need compression or a direct provider.
+- Real-time recording still needs an ElevenLabs key, and meetings still use AssemblyAI and OpenAI directly.
+- OpenRouter passes your audio and text to the provider behind the model you pick. Their retention policies apply, and your OpenRouter privacy settings control which providers are allowed.
+
 # x-talk for Mac (new, Apple Silicon)
 
 x-talk now runs on Apple Silicon Macs with macOS 14.2 or later: dictation, imports, playback, sounds, shortcuts, the menu bar icon, start at login, in-app updates, and meeting recording with your microphone and system audio. Windows behavior is unchanged.

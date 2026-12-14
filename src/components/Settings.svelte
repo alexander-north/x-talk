@@ -71,9 +71,9 @@
   let transformDirty = $derived(!!draft && !!base && textDirty(draft, base));
   let shortcutDirty = $derived(JSON.stringify(shortcuts) !== JSON.stringify(settings.shortcuts));
   let contextDirty = $derived(context !== settings.transcription.prompt);
-  let configuredText = $derived(['openai', 'anthropic'].filter((p) => snapshot.credentials[p]));
+  let configuredText = $derived(['openai', 'openrouter', 'anthropic'].filter((p) => snapshot.credentials[p]));
   let configuredSpeech = $derived(
-    ['openai', 'assemblyai', 'elevenlabs', 'deepgram'].filter((p) => snapshot.credentials[p]),
+    ['openai', 'openrouter', 'assemblyai', 'elevenlabs', 'deepgram'].filter((p) => snapshot.credentials[p]),
   );
   $effect(() => {
     if (saved) {

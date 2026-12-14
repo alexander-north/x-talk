@@ -389,7 +389,10 @@ pub fn context_terms(t: &Transcription) -> Vec<&str> {
         .collect()
 }
 pub fn validate_context(t: &Transcription) -> Result<()> {
-    if t.provider == "elevenlabs" {
+    let keyterms = catalog().iter().any(|m| {
+        m.provider == t.provider && m.id == t.model && m.context_field == Some("keyterms")
+    });
+    if keyterms {
         let terms = context_terms(t);
         if terms.len() > 100
             || terms.iter().any(|s| {
@@ -621,6 +624,8 @@ pub struct Model {
     pub reasoning: Vec<&'static str>,
     pub default_reasoning: &'static str,
 }
+/// OpenRouter caps transcription uploads at 25 MB whichever provider serves the model.
+const OPENROUTER_MAX_UPLOAD: u64 = 25_000_000;
 pub fn catalog() -> Vec<Model> {
     vec![
         Model {
@@ -698,6 +703,66 @@ pub fn catalog() -> Vec<Model> {
             reasoning: vec![],
             default_reasoning: "none",
         },
+        Model {
+            provider: "openrouter",
+            id: "openai/gpt-transcribe",
+            stage: "transcription",
+            prompt: true,
+            context_field: Some("prompt"),
+            temperature: None,
+            max_bytes: OPENROUTER_MAX_UPLOAD,
+            context: 0,
+            output: 0,
+            label: "",
+            description: "",
+            reasoning: vec![],
+            default_reasoning: "none",
+        },
+        Model {
+            provider: "openrouter",
+            id: "openai/whisper-large-v3",
+            stage: "transcription",
+            prompt: true,
+            context_field: Some("prompt"),
+            temperature: Some([0., 1.]),
+            max_bytes: OPENROUTER_MAX_UPLOAD,
+            context: 0,
+            output: 0,
+            label: "",
+            description: "",
+            reasoning: vec![],
+            default_reasoning: "none",
+        },
+        Model {
+            provider: "openrouter",
+            id: "openai/whisper-1",
+            stage: "transcription",
+            prompt: true,
+            context_field: Some("prompt"),
+            temperature: Some([0., 1.]),
+            max_bytes: OPENROUTER_MAX_UPLOAD,
+            context: 0,
+            output: 0,
+            label: "",
+            description: "",
+            reasoning: vec![],
+            default_reasoning: "none",
+        },
+        Model {
+            provider: "openrouter",
+            id: "elevenlabs/scribe-v2",
+            stage: "transcription",
+            prompt: true,
+            context_field: Some("keyterms"),
+            temperature: Some([0., 1.]),
+            max_bytes: OPENROUTER_MAX_UPLOAD,
+            context: 0,
+            output: 0,
+            label: "",
+            description: "",
+            reasoning: vec![],
+            default_reasoning: "none",
+        },
         text_model(
             "openai",
             "gpt-6-luna",
@@ -747,6 +812,22 @@ pub fn catalog() -> Vec<Model> {
             "low",
         ),
         text_model(
+            "openrouter",
+            "openai/gpt-6-luna",
+            "GPT-6 Luna · fast / recommended",
+            "Efficient everyday transcript cleanup, billed through OpenRouter.",
+            &["none", "low", "medium", "high", "xhigh", "max"],
+            "none",
+        ),
+        text_model(
+            "openrouter",
+            "openai/gpt-6.2-sol",
+            "GPT-6.2 Sol · more capable",
+            "For more demanding edits; reasoning increases time and cost.",
+            &["low", "medium", "high", "xhigh", "max"],
+            "low",
+        ),
+        text_model(
             "anthropic",
             "claude-haiku-5-5",
             "Claude Haiku 5.5 · fastest Claude",
@@ -780,6 +861,8 @@ fn text_model(
     reasoning: &[&'static str],
     default_reasoning: &'static str,
 ) -> Model {
+    // OpenRouter prefixes each model id with its vendor.
+    let family = id.strip_prefix("openai/").unwrap_or(id);
     Model {
         provider,
         id,
@@ -788,7 +871,7 @@ fn text_model(
         stage: "transformation",
         prompt: true,
         context_field: None,
-        temperature: if id == "gpt-6-luna" {
+        temperature: if family == "gpt-6-luna" {
             Some([0., 2.])
         } else {
             None
@@ -796,7 +879,7 @@ fn text_model(
         max_bytes: 0,
         context: if provider == "anthropic" {
             1_000_000
-        } else if id.starts_with("gpt-5") {
+        } else if family.starts_with("gpt-5") {
             400_000
         } else {
             1_050_000

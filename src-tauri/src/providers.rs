@@ -10,6 +10,7 @@ fn provider_name(host: &str) -> &str {
     match host {
         "api.elevenlabs.io" => "ElevenLabs",
         "api.openai.com" => "OpenAI",
+        "openrouter.ai" => "OpenRouter",
         "api.anthropic.com" => "Anthropic",
         "api.deepgram.com" => "Deepgram",
         "api.assemblyai.com" => "AssemblyAI",
@@ -281,6 +282,32 @@ impl TranscriptionProvider for Providers {
                 )
                 .await?
             }
+            // OpenAI-compatible multipart endpoint; the model id names the upstream provider.
+            "openrouter" => {
+                let mut form = Form::new()
+                    .text("model", t.model.clone())
+                    .text("response_format", "json")
+                    .text("language", "en")
+                    .part("file", Self::part(audio).await?);
+                if m.context_field == Some("keyterms") {
+                    for term in context_terms(t) {
+                        form = form.text("keyterms[]", term.to_owned());
+                    }
+                } else if !t.prompt.is_empty() {
+                    form = form.text("prompt", t.prompt.clone());
+                }
+                if let Some(v) = t.temperature {
+                    form = form.text("temperature", v.to_string());
+                }
+                self.json(
+                    self.client
+                        .post("https://openrouter.ai/api/v1/audio/transcriptions")
+                        .bearer_auth(key)
+                        .multipart(form),
+                    "transcribing",
+                )
+                .await?
+            }
             "elevenlabs" => {
                 let mut form = Form::new()
                     .text("model_id", t.model.clone())
@@ -459,6 +486,14 @@ pub fn extract_transcript(v: &Value, provider: &str) -> Result<String> {
     }
     Ok(text.to_owned())
 }
+/// The OpenAI Responses endpoint for providers that speak it; `None` means Anthropic Messages.
+fn responses_endpoint(provider: &str) -> Option<&'static str> {
+    match provider {
+        "openai" => Some("https://api.openai.com/v1/responses"),
+        "openrouter" => Some("https://openrouter.ai/api/v1/responses"),
+        _ => None,
+    }
+}
 pub fn transform_request(input: &str, p: &Preset) -> Result<Value> {
     let user = p.render(input)?;
     let m = model(&p.provider, &p.model, "transformation")?;
@@ -480,7 +515,7 @@ pub fn transform_request(input: &str, p: &Preset) -> Result<Value> {
     {
         return Err(AppError::new("transforming","context_limit","Text is too large for this model's conservative input/output budget. Select a model with larger limits."));
     }
-    let mut v = if p.provider == "openai" {
+    let mut v = if responses_endpoint(&p.provider).is_some() {
         json!({
         "model":p.model,"instructions":p.system,"input":user,"max_output_tokens":output_budget,"reasoning":{
         "effort":effort}
@@ -511,10 +546,8 @@ impl TransformationProvider for Providers {
     async fn transform(&self, input: &str, p: &Preset) -> Result<String> {
         let body = transform_request(input, p)?;
         let key = self.keys.get(&p.provider)?;
-        let req = if p.provider == "openai" {
-            self.client
-                .post("https://api.openai.com/v1/responses")
-                .bearer_auth(key)
+        let req = if let Some(endpoint) = responses_endpoint(&p.provider) {
+            self.client.post(endpoint).bearer_auth(key)
         } else {
             self.client
                 .post("https://api.anthropic.com/v1/messages")
@@ -535,7 +568,7 @@ pub fn extract_transform(v: &Value, provider: &str) -> Result<String> {
     let bad = || {
         AppError::new("transforming","incomplete_output","Provider output was incomplete, refused, or malformed. Previously saved text is preserved.")
     };
-    if provider == "openai" {
+    if responses_endpoint(provider).is_some() {
         if v["status"] != "completed" || !v["incomplete_details"].is_null() {
             return Err(bad());
         }
@@ -642,7 +675,7 @@ mod tests {
                 preset.model = model.id.into();
                 preset.reasoning = Some((*effort).into());
                 let request = transform_request("A short transcript.", &preset).unwrap();
-                if model.provider == "openai" {
+                if responses_endpoint(model.provider).is_some() {
                     assert_eq!(request["reasoning"]["effort"], *effort);
                     assert_eq!(request["store"], false);
                 } else {
@@ -661,7 +694,7 @@ mod tests {
                         if *effort == "off" { "low" } else { effort }
                     );
                 }
-                let budget = request[if model.provider == "openai" {
+                let budget = request[if responses_endpoint(model.provider).is_some() {
                     "max_output_tokens"
                 } else {
                     "max_tokens"
@@ -684,6 +717,41 @@ mod tests {
         assert!(preset.validate().is_err());
         preset.reasoning = Some("none".into());
         assert!(preset.validate().is_ok());
+    }
+    #[test]
+    fn openrouter_transformations_use_the_responses_shape() {
+        let mut preset = Preset::seed();
+        preset.provider = "openrouter".into();
+        preset.model = "openai/gpt-6.2-sol".into();
+        preset.reasoning = Some("low".into());
+        let request = transform_request("hello", &preset).unwrap();
+        assert_eq!(request["model"], "openai/gpt-6.2-sol");
+        assert_eq!(request["reasoning"]["effort"], "low");
+        // OpenRouter's Responses API is stateless and rejects stored responses.
+        assert_eq!(request["store"], false);
+        let done = json!({"status":"completed","output":[{"type":"message","status":"completed",
+            "content":[{"type":"output_text","text":"Clean."}]}]});
+        assert_eq!(extract_transform(&done, "openrouter").unwrap(), "Clean.");
+        // Luna keeps its temperature range behind the vendor prefix; direct ids are not accepted.
+        let luna = model("openrouter", "openai/gpt-6-luna", "transformation").unwrap();
+        assert_eq!(luna.temperature, Some([0., 2.]));
+        preset.model = "gpt-6.1-sol".into();
+        assert!(preset.validate().is_err());
+    }
+    #[test]
+    fn openrouter_transcription_follows_each_models_vocabulary_rules() {
+        assert_eq!(
+            extract_transcript(&json!({"text":"hi","usage":{"seconds":1}}), "openrouter").unwrap(),
+            "hi"
+        );
+        let mut t = Settings::default().transcription;
+        t.provider = "openrouter".into();
+        t.prompt = "one two three four five six".into();
+        // Scribe takes key terms of at most five words; the OpenAI models take a free-form prompt.
+        t.model = "elevenlabs/scribe-v2".into();
+        assert!(validate_context(&t).is_err());
+        t.model = "openai/whisper-1".into();
+        assert!(validate_context(&t).is_ok());
     }
     #[test]
     fn model_parameters() {
