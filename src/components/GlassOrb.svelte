@@ -2,6 +2,7 @@
  import {onMount} from 'svelte';
  import Icon from './Icon.svelte';
  import type {OrbPhase} from '../recorder-state';
+ import {reducedMotion} from '../motion';
  import {paintOrb} from '../orb-art';
  let {variant='dictation',phase,spectrum=[],previewActivity=false,timer='0:00',disabled=false,label,activate}:{variant?:'dictation'|'meeting';phase:OrbPhase;spectrum?:number[];previewActivity?:boolean;timer?:string;disabled?:boolean;label:string;activate:()=>void}=$props();
  let canvas:HTMLCanvasElement;
@@ -9,7 +10,6 @@
   const context=canvas.getContext('2d');if(!context)return;
   let frame=0,last=0,time=0,previous=phase,shape=phase==='transforming'?1:0;
   const smoothed=Array(48).fill(0);
-  const motion=matchMedia('(prefers-reduced-motion: reduce)');
   const outgoing=document.createElement('canvas');
   let blend=1,paintedReduced:boolean|null=null,paintedLive=false;
   // Skip frames that would repaint identical pixels (reduced motion) or that the slow idle/complete art does not need (~30 fps cap).
@@ -45,7 +45,7 @@
    }else paintedReduced=null;// Force a repaint once visible, in case the phase changed while hidden.
   }
   function draw(now:number){
-   const reduced=motion.matches,width=Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,2));
+   const reduced=reducedMotion(),width=Math.round(canvas.clientWidth*Math.min(devicePixelRatio||1,2));
    if(!skip(now,width,reduced))paint(now,width,reduced);
    frame=requestAnimationFrame(draw);
   }

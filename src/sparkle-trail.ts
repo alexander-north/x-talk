@@ -1,3 +1,4 @@
+import { reducedMotion } from './motion';
 import { star } from './orb-art';
 
 // Render the recorder's completion stars once. Only opacity and transform
@@ -22,7 +23,6 @@ function sprite(blue: boolean) {
 }
 
 export function sparkleTrail(workspace: HTMLElement) {
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pool: HTMLCanvasElement[] = [];
   const animations: Animation[] = [];
   let index = 0;
@@ -55,7 +55,7 @@ export function sparkleTrail(workspace: HTMLElement) {
   }
 
   function move(e: PointerEvent) {
-    if (reduced.matches || e.pointerType !== 'mouse' || e.buttons || document.hidden) {
+    if (reducedMotion() || e.pointerType !== 'mouse' || e.buttons || document.hidden) {
       last = null;
       return;
     }
@@ -76,13 +76,11 @@ export function sparkleTrail(workspace: HTMLElement) {
   workspace.addEventListener('pointermove', move);
   workspace.addEventListener('pointerleave', reset);
   window.addEventListener('blur', reset);
-  reduced.addEventListener('change', reset);
   return {
     destroy() {
       workspace.removeEventListener('pointermove', move);
       workspace.removeEventListener('pointerleave', reset);
       window.removeEventListener('blur', reset);
-      reduced.removeEventListener('change', reset);
       reset();
       for (const canvas of pool) canvas.remove();
     },
