@@ -1,3 +1,10 @@
+# Mac recording and API key fixes
+
+- Replacing a Mac API key now updates the saved entry in place. A failed replacement leaves the previous key available. New requests use the updated key as soon as the save succeeds.
+- Mac meeting preview waits for microphone permission and resumes the meters after approval. If you pressed Record before granting access, press it again to start.
+- Mac meetings now warn after ten consecutive seconds of digital silence from system audio, even if sound was playing earlier. Muting or switching devices resets the timer.
+- On both platforms, Settings warns about the additional cost of Scribe vocabulary hints through OpenRouter.
+
 # Always show effects
 
 - **Keep x-talk's animations when your system reduces motion.** Turn on Settings → General → Always show effects to get the pointer star trail, the orb's sparkle and other animations even with Reduce Motion (macOS) or animation effects off (Windows). It is off by default and changes nothing outside x-talk.
@@ -20,7 +27,7 @@ x-talk now runs on Apple Silicon Macs with macOS 14.2 or later: dictation, impor
 - **Shortcuts are Control+Option+Space and Control+Option+Escape** on a Mac, shown with Mac symbols. Manual entry accepts Cmd, Option and Control.
 - Keys are stored in your login keychain; recordings live in `~/Library/Application Support/com.xander.xtalk`.
 
-**Mac support is new and lightly tested.** Dictation, shortcuts, sounds, meeting recording with system audio and playback, the menu bar icon, the Dock, Quit and start at login were checked by hand on one Apple Silicon Mac. Bluetooth headsets, switching audio devices mid-meeting, imports and in-app updates haven't been checked on a Mac yet. Because the app is only ad-hoc signed, macOS may ask again for microphone, system audio or Keychain access after an update. If it keeps asking for Keychain access, save your API key again in Settings → API Keys. Please report problems with your macOS version and Mac model.
+**Mac support is new and lightly tested.** Dictation, shortcuts, sounds, meeting recording with system audio and playback, the menu bar icon, the Dock, Quit and start at login were checked by hand on one Apple Silicon Mac. Bluetooth headsets, switching audio devices mid-meeting, imports and in-app updates haven't been checked on a Mac yet. Because the app is only ad-hoc signed, macOS may ask again for microphone, system audio or Keychain access after an update. Please report problems with your macOS version and Mac model.
 
 # Dictation feedback and responsiveness
 

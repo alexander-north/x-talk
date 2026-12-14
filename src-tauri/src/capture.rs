@@ -657,11 +657,12 @@ pub enum MicrophoneAccess {
 /// input stream: CoreAudio delivers silence, so a denied or still-undecided permission
 /// must stop capture before it records an empty original.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn access_decision(access: MicrophoneAccess) -> Result<()> {
+fn access_decision(access: MicrophoneAccess, request: impl FnOnce()) -> Result<()> {
     match access {
         MicrophoneAccess::Granted => Ok(()),
         MicrophoneAccess::Denied => Err(AppError::new("capture", "permission", MICROPHONE_DENIED)),
         MicrophoneAccess::Undetermined => {
+            request();
             Err(AppError::new("capture", "permission", MICROPHONE_REQUESTED))
         }
     }
@@ -670,16 +671,13 @@ fn access_decision(access: MicrophoneAccess) -> Result<()> {
 /// On macOS an undetermined permission triggers the system prompt and returns an error,
 /// so the user retries once they have answered it. Elsewhere this always succeeds:
 /// Windows reports privacy denial through the stream itself.
-/// Meeting capture can call this before opening its microphone, too.
+/// Dictation and meeting capture share this gate.
 pub fn ensure_microphone_access() -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let access = macos::microphone_access();
         tracing::info!(?access, "microphone_access_checked");
-        if access == MicrophoneAccess::Undetermined {
-            macos::request_microphone_access();
-        }
-        access_decision(access)
+        access_decision(access, macos::request_microphone_access)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -687,13 +685,15 @@ pub fn ensure_microphone_access() -> Result<()> {
     }
 }
 #[cfg(target_os = "macos")]
+pub(crate) use macos::{microphone_access, request_microphone_access};
+#[cfg(target_os = "macos")]
 mod macos {
     use super::MicrophoneAccess;
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_avf_audio::{AVAudioApplication, AVAudioApplicationRecordPermission};
     /// AVAudioApplication (AVFAudio, macOS 14+) reports the TCC microphone state.
-    pub(super) fn microphone_access() -> MicrophoneAccess {
+    pub(crate) fn microphone_access() -> MicrophoneAccess {
         // SAFETY: class method returning the process-wide singleton; recordPermission is a
         // read-only property getter.
         let permission = unsafe { AVAudioApplication::sharedInstance().recordPermission() };
@@ -706,7 +706,7 @@ mod macos {
         }
     }
     /// Show the system microphone prompt without waiting for the answer.
-    pub(super) fn request_microphone_access() {
+    pub(crate) fn request_microphone_access() {
         let handler = RcBlock::new(|granted: Bool| {
             tracing::info!(granted = granted.as_bool(), "microphone_access_answered");
         });
@@ -1494,11 +1494,15 @@ mod recovery_tests {
     }
     #[test]
     fn microphone_permission_denial_is_actionable_before_any_stream_opens() {
-        assert!(access_decision(MicrophoneAccess::Granted).is_ok());
-        let denied = access_decision(MicrophoneAccess::Denied).unwrap_err();
+        let unexpected = || panic!("must not request an already decided permission");
+        assert!(access_decision(MicrophoneAccess::Granted, unexpected).is_ok());
+        let denied = access_decision(MicrophoneAccess::Denied, unexpected).unwrap_err();
         assert_eq!(denied.category, "permission");
         assert!(denied.message.contains("Privacy & Security > Microphone"));
-        let undetermined = access_decision(MicrophoneAccess::Undetermined).unwrap_err();
+        let mut requested = false;
+        let undetermined =
+            access_decision(MicrophoneAccess::Undetermined, || requested = true).unwrap_err();
+        assert!(requested);
         assert_eq!(undetermined.category, "permission");
         assert!(undetermined.message.contains("start recording again"));
         #[cfg(not(target_os = "macos"))]

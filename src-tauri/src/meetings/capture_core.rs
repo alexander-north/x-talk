@@ -339,8 +339,7 @@ pub struct TrackWriter {
     audible_after: f64,
     idle_fill: bool,
     pass_peak: f32,
-    audible_frames: u64,
-    signal: bool,
+    silent_frames: u64,
 }
 impl TrackWriter {
     /// `idle_fill` saves silence for sources that legitimately deliver no
@@ -359,8 +358,7 @@ impl TrackWriter {
             audible_after: f64::NEG_INFINITY,
             idle_fill,
             pass_peak: 0.0,
-            audible_frames: 0,
-            signal: false,
+            silent_frames: 0,
         }
     }
     pub fn create(directory: Option<&Path>, track: Track, idle_fill: bool) -> Result<Self> {
@@ -369,7 +367,14 @@ impl TrackWriter {
             .transpose()?;
         Ok(Self::new(track, output, idle_fill))
     }
+    /// Muting, filling a gap or switching sources breaks the run of observed silence.
+    pub fn reset_silence(&mut self) {
+        self.silent_frames = 0;
+    }
     pub fn zeros(&mut self, frames: u64) -> Result<()> {
+        if frames > 0 {
+            self.reset_silence();
+        }
         if let Some(output) = &mut self.output {
             let zero = [0u8; 8192];
             let mut bytes = frames * self.track.channels as u64 * 4;
@@ -390,6 +395,7 @@ impl TrackWriter {
             self.audible_after = elapsed;
         }
         if muted {
+            self.reset_silence();
             self.spectrum = [0.; crate::spectrum::BANDS];
             if !self.was_muted {
                 self.analyzer =
@@ -433,24 +439,29 @@ impl TrackWriter {
         if muted || start < self.audible_after {
             return self.zeros(remaining);
         }
-        for &value in &samples[skip as usize * channels..count as usize * channels] {
-            let value = if value.is_finite() {
-                value.clamp(-1.0, 1.0)
-            } else {
-                0.0
-            };
-            self.pass_peak = self.pass_peak.max(value.abs());
-            self.signal |= value != 0.0;
-            if let Some(bands) = self.analyzer.push(value) {
-                self.spectrum = bands;
-                self.spectrum_at = elapsed;
+        for frame in
+            samples[skip as usize * channels..count as usize * channels].chunks_exact(channels)
+        {
+            let mut silent = true;
+            for &value in frame {
+                let value = if value.is_finite() {
+                    value.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+                self.pass_peak = self.pass_peak.max(value.abs());
+                silent &= value == 0.0;
+                if let Some(bands) = self.analyzer.push(value) {
+                    self.spectrum = bands;
+                    self.spectrum_at = elapsed;
+                }
+                if let Some(output) = &mut self.output {
+                    output.write_all(&value.to_le_bytes())?;
+                }
             }
-            if let Some(output) = &mut self.output {
-                output.write_all(&value.to_le_bytes())?;
-            }
+            self.silent_frames = if silent { self.silent_frames + 1 } else { 0 };
         }
         self.frames += remaining;
-        self.audible_frames += remaining;
         Ok(())
     }
     /// End of one polling pass; returns the held meter level.
@@ -466,11 +477,9 @@ impl TrackWriter {
         }
         Ok(self.meter.update(self.pass_peak, elapsed, muted))
     }
-    /// True once enough unmuted audio was received to judge it, all of which
-    /// was exact digital silence.
+    /// Count only consecutive unmuted frames with zero signal on every channel.
     pub fn silent(&self) -> bool {
-        !self.signal
-            && self.audible_frames as f64 / self.track.rate as f64 >= SILENT_SYSTEM_HINT_SECONDS
+        self.silent_frames as f64 / self.track.rate as f64 >= SILENT_SYSTEM_HINT_SECONDS
     }
     pub fn sync(&mut self) -> Result<()> {
         if let Some(output) = &mut self.output {
@@ -779,6 +788,44 @@ mod tests {
         let mut muted = TrackWriter::new(track(1000, 1), None, false);
         muted.packet(0.0, &vec![0.0; 20000], true, 20.0).unwrap();
         assert!(!muted.silent(), "muted time is not evidence");
+    }
+
+    #[test]
+    fn silence_restarts_after_signal_mute_gaps_and_source_changes() {
+        let mut writer = TrackWriter::new(track(1000, 2), None, true);
+        let mut frames = vec![0.0; 2 * 10_000];
+        frames[1] = 0.1;
+        writer.packet(0.0, &frames, false, 10.0).unwrap();
+        assert!(
+            !writer.silent(),
+            "one channel had signal in the first frame"
+        );
+        writer.packet(10.0, &[0.0; 2], false, 10.001).unwrap();
+        assert!(writer.silent(), "silence after earlier audio still counts");
+        writer.begin(true, 10.001);
+        writer.begin(false, 12.0);
+        writer
+            .packet(12.0, &vec![0.0; 12_000], false, 18.0)
+            .unwrap();
+        assert!(!writer.silent());
+        writer.begin(true, 18.0);
+        writer.begin(false, 18.0);
+        writer
+            .packet(18.0, &vec![0.0; 10_000], false, 23.0)
+            .unwrap();
+        assert!(
+            !writer.silent(),
+            "mute breaks the interval even without a packet"
+        );
+        writer
+            .packet(24.0, &vec![0.0; 12_000], false, 30.0)
+            .unwrap();
+        assert!(!writer.silent(), "synthetic gap padding is not evidence");
+        writer.reset_silence();
+        writer
+            .packet(30.0, &vec![0.0; 12_000], false, 36.0)
+            .unwrap();
+        assert!(!writer.silent());
     }
 
     #[test]
