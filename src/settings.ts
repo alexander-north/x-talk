@@ -1,5 +1,5 @@
 import type {Settings,Transformation,Model} from './types';
-export const providerNames:Record<string,string>={openai:'OpenAI',assemblyai:'AssemblyAI',elevenlabs:'ElevenLabs',deepgram:'Deepgram',anthropic:'Anthropic'};
+export const providerNames:Record<string,string>={openai:'OpenAI',openrouter:'OpenRouter',assemblyai:'AssemblyAI',elevenlabs:'ElevenLabs',deepgram:'Deepgram',anthropic:'Anthropic'};
 export const settingsSections=['General','Recording','Meetings','API Keys','Providers','Transformation','Delivery and Sounds'];
 export type SettingsChange=(current:Settings)=>Settings;
 export function settingsWriter(load:()=>Promise<Settings>,save:(settings:Settings)=>Promise<Settings>,updated:(settings:Settings)=>Promise<void>){

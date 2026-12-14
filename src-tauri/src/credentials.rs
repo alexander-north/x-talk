@@ -1,6 +1,7 @@
 use crate::domain::*;
-pub const PROVIDERS: [&str; 5] = [
+pub const PROVIDERS: [&str; 6] = [
     "openai",
+    "openrouter",
     "assemblyai",
     "elevenlabs",
     "deepgram",
@@ -27,6 +28,7 @@ fn check(provider: &str) -> Result<()> {
 pub fn display_name(provider: &str) -> &str {
     match provider {
         "openai" => "OpenAI",
+        "openrouter" => "OpenRouter",
         "assemblyai" => "AssemblyAI",
         "elevenlabs" => "ElevenLabs",
         "deepgram" => "Deepgram",

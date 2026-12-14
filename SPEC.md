@@ -255,6 +255,7 @@ Initial provider choices:
 - AssemblyAI
 - ElevenLabs
 - Deepgram
+- OpenRouter (dictation and transformation only): `openai/gpt-transcribe`, `openai/whisper-large-v3`, `openai/whisper-1` and `elevenlabs/scribe-v2` through its OpenAI-compatible `/api/v1/audio/transcriptions` multipart endpoint (25 MB upload cap), and `openai/gpt-6-luna` and `openai/gpt-6.2-sol` through its stateless `/api/v1/responses` endpoint. Real-time recording and meetings do not use OpenRouter. A dictation was checked by hand against the live service on 2026-12-14; the individual models and the transformation path still need live acceptance.
 
 The user can select a provider, choose an appropriate model, and configure its API key. Audio compression and silence removal are configurable; bitrate is not. Configure English speech recognition where supported by the selected model. Translation and diarization are outside the first-release scope.
 

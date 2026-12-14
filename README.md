@@ -63,7 +63,9 @@ If x-talk detects no microphone signal for about five seconds, it warns you in t
 
 ## Your keys, your data
 
-**Transcription:** OpenAI, ElevenLabs, AssemblyAI, or Deepgram. **Cleanup:** OpenAI or Anthropic. OpenAI, ElevenLabs, and the AssemblyAI/Luna meeting workflow have had live integration checks; other adapters still need live acceptance.
+**Transcription:** OpenAI, ElevenLabs, AssemblyAI, Deepgram, or OpenRouter. **Cleanup:** OpenAI, Anthropic, or OpenRouter. OpenAI, ElevenLabs, and the AssemblyAI/Luna meeting workflow have had live integration checks; other adapters still need live acceptance.
+
+One OpenRouter key covers dictation (GPT Transcribe, Whisper, or ElevenLabs Scribe v2) and cleanup (GPT Luna or Sol), with uploads limited to 25 MB. Real-time recording and meetings don't use OpenRouter.
 
 - Audio goes to your chosen transcription provider. Cleanup sends your transcript and configured prompts/context to its provider. Their pricing, privacy, and retention policies apply.
 - Keys stay in **Windows Credential Manager**, or in your **login keychain** on a Mac (as passwords for `com.xander.xtalk`). The app doesn't load `.env` files.
