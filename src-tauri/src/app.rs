@@ -484,7 +484,7 @@ pub fn run() {
                 keys
             };
             let providers = Arc::new(Providers::new(keys.clone())?);
-            let streaming: Arc<dyn crate::realtime::StreamingProvider> = Arc::new(crate::realtime::ElevenLabs { keys: keys.clone() });
+            let streaming: Arc<dyn crate::realtime::StreamingProvider> = Arc::new(crate::realtime::Scribe { keys: keys.clone() });
             #[cfg(feature = "test-providers")]
             let streaming: Arc<dyn crate::realtime::StreamingProvider> = if crate::test_support::enabled() {
                 Arc::new(crate::test_support::TestProviders)

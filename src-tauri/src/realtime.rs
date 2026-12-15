@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
-pub const MODEL: &str = "scribe_v2_realtime";
-const ENDPOINT: &str = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
+const ELEVENLABS: &str = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
+/// Alpha relay of the same Scribe frames. Settings travel as query parameters.
+const OPENROUTER: &str = "wss://openrouter.ai/api/alpha/realtime";
 const FINAL_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_TEXT: usize = 1_000_000;
 pub type Preview = Arc<dyn Fn(LivePreview) + Send + Sync>;
@@ -22,12 +23,56 @@ pub struct LivePreview {
     pub status: String,
     pub error: Option<AppError>,
 }
-pub fn failure(category: &str, message: &str) -> AppError {
+fn label(provider: &str) -> &'static str {
+    if provider == "openrouter" {
+        "OpenRouter"
+    } else {
+        "ElevenLabs"
+    }
+}
+pub fn failure(provider: &str, category: &str, message: &str) -> AppError {
     AppError::new(
         "transcribing",
         category,
-        format!("Transcription · ElevenLabs (real-time) — {message}"),
+        format!(
+            "Transcription · {} (real-time) — {message}",
+            label(provider)
+        ),
     )
+}
+/// Where one provider's Scribe stream is reached and how it authenticates.
+struct Route<'a> {
+    provider: &'a str,
+    endpoint: &'a str,
+    header: &'static str,
+    credential: String,
+    model: (&'static str, &'a str),
+    /// OpenRouter refuses vocabulary hints on its relay.
+    keyterms: bool,
+}
+impl<'a> Route<'a> {
+    fn new(config: &'a Transcription, key: String) -> Self {
+        let model = realtime_model(config);
+        if config.provider == "openrouter" {
+            Route {
+                provider: "openrouter",
+                endpoint: OPENROUTER,
+                header: "authorization",
+                credential: format!("Bearer {key}"),
+                model: ("model", model),
+                keyterms: false,
+            }
+        } else {
+            Route {
+                provider: "elevenlabs",
+                endpoint: ELEVENLABS,
+                header: "xi-api-key",
+                credential: key,
+                model: ("model_id", model),
+                keyterms: true,
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -40,11 +85,12 @@ pub trait StreamingProvider: Send + Sync {
         preview: Preview,
     ) -> Result<String>;
 }
-pub struct ElevenLabs {
+/// Streams to whichever provider the recording's snapshot selected.
+pub struct Scribe {
     pub keys: Arc<dyn CredentialStore>,
 }
 #[async_trait]
-impl StreamingProvider for ElevenLabs {
+impl StreamingProvider for Scribe {
     async fn stream(
         &self,
         rate: u32,
@@ -53,8 +99,8 @@ impl StreamingProvider for ElevenLabs {
         preview: Preview,
     ) -> Result<String> {
         validate_realtime(&config)?;
-        let key = self.keys.get("elevenlabs")?;
-        connect(ENDPOINT, &key, rate, &config, audio, preview).await
+        let route = Route::new(&config, self.keys.get(&config.provider)?);
+        connect(&route, rate, &config, audio, preview).await
     }
 }
 
@@ -63,6 +109,7 @@ pub struct AudioFeed {
     tx: mpsc::Sender<Vec<i16>>,
     cancel: watch::Sender<bool>,
     fault: Arc<Mutex<Option<AppError>>>,
+    provider: String,
     channels: usize,
     sum: f32,
     channel: usize,
@@ -92,7 +139,7 @@ impl AudioFeed {
         let chunk = std::mem::replace(&mut self.chunk, Vec::with_capacity(self.chunk_size));
         if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(chunk) {
             if let Ok(mut fault) = self.fault.lock() {
-                *fault = Some(failure("stream_backpressure", "Real-time transcription could not keep up. Original audio is retained; retry transcription from Recordings."));
+                *fault = Some(failure(&self.provider, "stream_backpressure", "Real-time transcription could not keep up. Original audio is retained; retry transcription from Recordings."));
             }
             let _ = self.cancel.send(true);
         }
@@ -100,6 +147,7 @@ impl AudioFeed {
 }
 pub struct LiveSession {
     cancel: watch::Sender<bool>,
+    provider: String,
     result: std::sync::mpsc::Receiver<Result<String>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -121,16 +169,18 @@ impl LiveSession {
         let (result_tx, result) = std::sync::mpsc::sync_channel(1);
         let fault = Arc::new(Mutex::new(None));
         let worker_fault = fault.clone();
+        let routed = config.provider.clone();
+        let named = routed.clone();
         let thread = std::thread::Builder::new().name("realtime-transcription".into()).spawn(move || {
             let result = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(runtime) => runtime.block_on(async {
                     tokio::select! {
                         biased;
-                        _ = canceled.changed() => Err(failure("canceled", "Real-time transcription stopped.")),
+                        _ = canceled.changed() => Err(failure(&named, "canceled", "Real-time transcription stopped.")),
                         result = provider.stream(rate, config, audio, preview.clone()) => result,
                     }
                 }),
-                Err(_) => Err(failure("stream_start", "Could not start real-time transcription.")),
+                Err(_) => Err(failure(&named, "stream_start", "Could not start real-time transcription.")),
             };
             let result = worker_fault.lock().ok().and_then(|e| e.clone()).map_or(result, Err);
             if let Err(e) = &result {
@@ -141,6 +191,7 @@ impl LiveSession {
         Ok((
             Self {
                 cancel: cancel.clone(),
+                provider: routed.clone(),
                 result,
                 thread: Some(thread),
             },
@@ -148,6 +199,7 @@ impl LiveSession {
                 tx,
                 cancel,
                 fault,
+                provider: routed,
                 channels: channels as usize,
                 sum: 0.0,
                 channel: 0,
@@ -157,7 +209,7 @@ impl LiveSession {
         ))
     }
     pub fn finish(mut self, stopped: Instant) -> RealtimeOutcome {
-        let result = self.result.recv_timeout(FINAL_TIMEOUT + Duration::from_secs(5)).unwrap_or_else(|_| Err(failure("timeout", "Real-time finalization timed out. Original audio is retained; retry from Recordings.")));
+        let result = self.result.recv_timeout(FINAL_TIMEOUT + Duration::from_secs(5)).unwrap_or_else(|_| Err(failure(&self.provider, "timeout", "Real-time finalization timed out. Original audio is retained; retry from Recordings.")));
         let _ = self.cancel.send(true);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -180,37 +232,47 @@ pub fn supported_rate(rate: u32) -> bool {
     matches!(rate, 8000 | 16000 | 22050 | 24000 | 44100 | 48000)
 }
 
-fn transport(error: tokio_tungstenite::tungstenite::Error) -> AppError {
+fn transport(provider: &str, error: tokio_tungstenite::tungstenite::Error) -> AppError {
     if let tokio_tungstenite::tungstenite::Error::Http(response) = error {
+        if provider == "openrouter" && response.status().as_u16() == 403 {
+            return failure(provider, "authentication", "OpenRouter refused real-time access (403 Forbidden). Real-time is an alpha feature: check that your account has access, that the key is not restricted to a non-global region, and that no guardrail or required preset applies. Retry from Recordings; original audio is retained.");
+        }
         return crate::providers::http_failure(
-            "ElevenLabs (real-time)",
+            &format!("{} (real-time)", label(provider)),
             "transcribing",
             response.status(),
             &[],
             &[],
         );
     }
-    failure("transport", "Real-time connection failed. Check the connection and API key, then retry from Recordings. Original audio is retained.")
+    failure(provider, "transport", "Real-time connection failed. Check the connection and API key, then retry from Recordings. Original audio is retained.")
 }
 fn frame(samples: &[i16], rate: u32, commit: bool) -> Message {
     let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
     Message::Text(json!({"message_type":"input_audio_chunk", "audio_base_64":STANDARD.encode(bytes), "sample_rate":rate,"commit":commit}).to_string().into())
 }
 
-#[derive(Default)]
-struct Transcript {
+struct Transcript<'a> {
+    provider: &'a str,
     committed: String,
     partial: String,
 }
-impl Transcript {
+impl<'a> Transcript<'a> {
+    fn new(provider: &'a str) -> Self {
+        Self {
+            provider,
+            committed: String::new(),
+            partial: String::new(),
+        }
+    }
     fn update(&mut self, value: &Value, pending: bool) -> Result<bool> {
         let kind = value["message_type"].as_str().unwrap_or("");
         match kind {
             "partial_transcript" | "committed_transcript" => {
-                let text = value["text"].as_str().ok_or_else(|| failure("malformed", "Real-time transcript was malformed."))?;
-                if self.committed.len() + text.len() > MAX_TEXT { return Err(failure("size", "Real-time transcript exceeded the supported text limit.")); }
+                let text = value["text"].as_str().ok_or_else(|| failure(self.provider, "malformed", "Real-time transcript was malformed."))?;
+                if self.committed.len() + text.len() > MAX_TEXT { return Err(failure(self.provider, "size", "Real-time transcript exceeded the supported text limit.")); }
                 if kind == "partial_transcript" { self.partial = text.into(); return Ok(false); }
-                if !pending { return Err(failure("stream_protocol", "An unexpected transcript boundary was received. Retry from the saved recording.")); }
+                if !pending { return Err(failure(self.provider, "stream_protocol", "An unexpected transcript boundary was received. Retry from the saved recording.")); }
                 if !text.trim().is_empty() {
                     if !self.committed.is_empty() { self.committed.push(' '); }
                     self.committed.push_str(text.trim());
@@ -219,10 +281,10 @@ impl Transcript {
                 Ok(true)
             }
             "session_started" | "warning" => Ok(false),
-            "quota_exceeded" | "insufficient_credits" => Err(failure("quota", "Provider reported exhausted credits/quota. Check ElevenLabs account credits, billing and usage limits; retry from the saved recording.")),
-            "auth_error" => Err(failure("authentication", "Provider reported auth_error. Check your ElevenLabs API key, account credits/billing and access; retry from the saved recording.")),
+            "quota_exceeded" | "insufficient_credits" => Err(failure(self.provider, "quota", &format!("Provider reported exhausted credits/quota. Check {} account credits, billing and usage limits; retry from the saved recording.", label(self.provider)))),
+            "auth_error" => Err(failure(self.provider, "authentication", &format!("Provider reported auth_error. Check your {} API key, account credits/billing and access; retry from the saved recording.", label(self.provider)))),
             // Unknown events may contain credentials or transcript text.
-            _ => Err(failure("stream_provider", "Real-time transcription was interrupted by the provider. Check your key, quota and connection; retry from the saved recording.")),
+            _ => Err(failure(self.provider, "stream_provider", "Real-time transcription was interrupted by the provider. Check your key, quota and connection; retry from the saved recording.")),
         }
     }
     fn preview(&self) -> LivePreview {
@@ -239,31 +301,37 @@ impl Transcript {
 }
 
 async fn connect(
-    endpoint: &str,
-    key: &str,
+    route: &Route<'_>,
     rate: u32,
     config: &Transcription,
     mut audio: mpsc::Receiver<Vec<i16>>,
     preview: Preview,
 ) -> Result<String> {
-    let mut url = reqwest::Url::parse(endpoint)
+    let provider = route.provider;
+    let transport = |error| transport(provider, error);
+    let failure = |category: &str, message: &str| failure(provider, category, message);
+    let mut url = reqwest::Url::parse(route.endpoint)
         .map_err(|_| AppError::input("Invalid real-time endpoint."))?;
     {
         let mut query = url.query_pairs_mut();
         query
-            .append_pair("model_id", MODEL)
+            .append_pair(route.model.0, route.model.1)
             .append_pair("audio_format", &format!("pcm_{rate}"))
             .append_pair("language_code", "en")
             .append_pair("commit_strategy", "manual");
-        for term in context_terms(config) {
-            query.append_pair("keyterms", term);
+        if route.keyterms {
+            for term in context_terms(config) {
+                query.append_pair("keyterms", term);
+            }
         }
     }
     let mut request = url.as_str().into_client_request().map_err(transport)?;
     request.headers_mut().insert(
-        "xi-api-key",
-        key.parse()
-            .map_err(|_| AppError::input("Invalid ElevenLabs API key."))?,
+        route.header,
+        route
+            .credential
+            .parse()
+            .map_err(|_| AppError::input("Invalid real-time API key."))?,
     );
     let (mut socket, _) = tokio::time::timeout(
         Duration::from_secs(10),
@@ -272,7 +340,7 @@ async fn connect(
     .await
     .map_err(|_| failure("timeout", "Real-time connection timed out."))?
     .map_err(transport)?;
-    let mut transcript = Transcript::default();
+    let mut transcript = Transcript::new(provider);
     let mut started = false;
     let mut pending = false;
     let mut ending = false;
@@ -343,11 +411,12 @@ mod tests {
             model: "scribe_v2".into(),
             prompt: "x-talk\nElevenLabs".into(),
             temperature: None,
+            realtime_model: String::new(),
         }
     }
     #[test]
     fn partials_replace_and_commits_preserve_repeated_words() {
-        let mut text = Transcript::default();
+        let mut text = Transcript::new("elevenlabs");
         for word in ["hel", "hello"] {
             text.update(
                 &json!({"message_type":"partial_transcript","text":word}),
@@ -388,9 +457,10 @@ mod tests {
             .status(401)
             .body(None)
             .unwrap();
-        let error = transport(tokio_tungstenite::tungstenite::Error::Http(Box::new(
-            response,
-        )));
+        let error = transport(
+            "elevenlabs",
+            tokio_tungstenite::tungstenite::Error::Http(Box::new(response)),
+        );
         assert!(error.message.contains("ElevenLabs (real-time)"));
         assert!(error.message.contains("401 Unauthorized"));
         assert!(text
@@ -466,11 +536,15 @@ mod tests {
         });
         let previews = Arc::new(Mutex::new(Vec::new()));
         let saved = previews.clone();
+        let config = config();
+        let route = Route {
+            endpoint: &endpoint,
+            ..Route::new(&config, "test-only".into())
+        };
         let result = connect(
-            &endpoint,
-            "test-only",
+            &route,
             16000,
-            &config(),
+            &config,
             rx,
             Arc::new(move |p| saved.lock().unwrap().push(p.text)),
         )
@@ -502,11 +576,152 @@ mod tests {
             socket.close(None).await.unwrap();
         });
         let (_tx, rx) = mpsc::channel(2);
-        let error = connect(&endpoint, "test", 16000, &config(), rx, Arc::new(|_| {}))
+        let config = config();
+        let route = Route {
+            endpoint: &endpoint,
+            ..Route::new(&config, "test".into())
+        };
+        let error = connect(&route, 16000, &config, rx, Arc::new(|_| {}))
             .await
             .unwrap_err();
         assert_eq!(error.category, "transport");
         server.await.unwrap();
+    }
+    fn routed(realtime_model: &str) -> Transcription {
+        Transcription {
+            provider: "openrouter".into(),
+            model: "elevenlabs/scribe-v2".into(),
+            prompt: "x-talk\nOpenRouter".into(),
+            temperature: None,
+            realtime_model: realtime_model.into(),
+        }
+    }
+    #[tokio::test]
+    async fn openrouter_relay_uses_bearer_key_model_slug_and_no_vocabulary_hints() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}/api/alpha/realtime", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_hdr_async(
+                socket,
+                |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
+                    assert_eq!(request.headers()["authorization"], "Bearer test-only");
+                    assert!(!request.headers().contains_key("xi-api-key"));
+                    let uri = request.uri().to_string();
+                    assert!(uri.contains("model=elevenlabs%2Fscribe-v3-live"));
+                    assert!(uri.contains("audio_format=pcm_16000"));
+                    assert!(uri.contains("commit_strategy=manual"));
+                    // The relay refuses these and would close the session.
+                    assert!(!uri.contains("keyterms"));
+                    assert!(!uri.contains("model_id"));
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+            socket
+                .send(Message::Text(
+                    json!({"message_type":"session_started"}).to_string().into(),
+                ))
+                .await
+                .unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let v: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(v["message_type"], "input_audio_chunk");
+                if v["commit"] == true {
+                    socket
+                        .send(Message::Text(
+                            json!({"message_type":"committed_transcript","text":"Relayed."})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .unwrap();
+                    break;
+                }
+            }
+        });
+        let (tx, rx) = mpsc::channel(100);
+        tx.send(vec![1000; 1600]).await.unwrap();
+        drop(tx);
+        let config = routed("elevenlabs/scribe-v3-live");
+        let route = Route {
+            endpoint: &endpoint,
+            ..Route::new(&config, "test-only".into())
+        };
+        let result = connect(&route, 16000, &config, rx, Arc::new(|_| {}))
+            .await
+            .unwrap();
+        assert_eq!(result, "Relayed.");
+        server.await.unwrap();
+    }
+    #[test]
+    fn openrouter_failures_name_the_relay_and_explain_refused_access() {
+        let error = Transcript::new("openrouter")
+            .update(&json!({"message_type":"error","error":"secret"}), false)
+            .unwrap_err();
+        assert!(error
+            .message
+            .contains("Transcription · OpenRouter (real-time)"));
+        assert!(!error.message.contains("secret"));
+        let refused = |status: u16| {
+            let response = tokio_tungstenite::tungstenite::http::Response::builder()
+                .status(status)
+                .body(None)
+                .unwrap();
+            transport(
+                "openrouter",
+                tokio_tungstenite::tungstenite::Error::Http(Box::new(response)),
+            )
+        };
+        let error = refused(403);
+        assert_eq!(error.category, "authentication");
+        assert!(error.message.contains("alpha"));
+        let error = refused(402);
+        assert_eq!(error.category, "quota");
+        assert!(error.message.contains("OpenRouter (real-time)"));
+    }
+    #[test]
+    fn openrouter_realtime_models_limits_and_validation() {
+        assert_eq!(realtime_model(&config()), "scribe_v2_realtime");
+        assert_eq!(realtime_model(&routed("")), "elevenlabs/scribe-v2-realtime");
+        let live = routed("elevenlabs/scribe-v3-live");
+        assert_eq!(realtime_model(&live), "elevenlabs/scribe-v3-live");
+        assert_eq!(
+            recording_limit_seconds(TranscriptionMode::Realtime, &live),
+            29 * 60
+        );
+        assert_eq!(
+            recording_limit_seconds(TranscriptionMode::Batch, &live),
+            3600
+        );
+        assert_eq!(
+            recording_limit_seconds(TranscriptionMode::Realtime, &config()),
+            3600
+        );
+        let mut settings = Settings {
+            transcription_mode: TranscriptionMode::Realtime,
+            transcription: live,
+            ..Settings::default()
+        };
+        assert!(settings.validate().is_ok());
+        // Hints stay for imports and retries; the stream simply omits them.
+        settings.transcription.prompt = vec!["term"; 60].join("\n");
+        assert!(settings.validate().is_ok());
+        // Any OpenRouter batch model may serve imports and retries.
+        settings.transcription.model = "openai/whisper-1".into();
+        settings.transcription.prompt.clear();
+        assert!(settings.validate().is_ok());
+        settings.transcription.realtime_model = "openai/gpt-realtime-2.1".into();
+        assert!(settings.validate().is_err());
+        settings.transcription = config();
+        settings.transcription.realtime_model = "elevenlabs/scribe-v3-live".into();
+        assert!(settings.validate().is_err());
+        settings.transcription_mode = TranscriptionMode::Batch;
+        assert!(settings.validate().is_err());
+        settings.transcription = Settings::default().transcription;
+        settings.transcription_mode = TranscriptionMode::Realtime;
+        assert!(settings.validate().is_err());
     }
     struct Inspect;
     #[async_trait]

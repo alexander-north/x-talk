@@ -1,3 +1,9 @@
+# Real-time recording through OpenRouter
+
+- **Stream dictation with your OpenRouter key.** Choose OpenRouter under Settings → Providers, set Recording transcription to Real-time, and pick Scribe v2 Realtime or Scribe v3 Live. You get the same live preview as with ElevenLabs.
+- OpenRouter's real-time service is an alpha: it may change, and your account may need access. Each recording stops automatically after 29 minutes, vocabulary hints are not sent while streaming, and OpenRouter bills each session by the hour from connection.
+- Imports and retries keep using the batch model you selected.
+
 # Mac recording and API key fixes
 
 - Replacing a Mac API key now updates the saved entry in place. A failed replacement leaves the previous key available. New requests use the updated key as soon as the save succeeds.
