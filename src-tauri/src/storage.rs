@@ -643,7 +643,7 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
                 if j.snapshot.transcription_mode == TranscriptionMode::Realtime
                     && j.kind == "initial"
                 {
-                    crate::realtime::MODEL
+                    realtime_model(&j.snapshot.transcription)
                 } else {
                     &j.snapshot.transcription.model
                 }

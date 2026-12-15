@@ -213,10 +213,11 @@ impl Worker {
                 // Native-rate float recordings can exceed the import size limit within 60 minutes.
                 self.media.inspect(&self.store.path(&relative)?).await?;
                 self.stage(j, "transcribing").await?;
-                let outcome = j.realtime.clone().ok_or_else(|| crate::realtime::failure("stream_interrupted", "Real-time transcription was interrupted. Retry the retained audio explicitly from Recordings."))?;
+                let outcome = j.realtime.clone().ok_or_else(|| crate::realtime::failure(&j.snapshot.transcription.provider, "stream_interrupted", "Real-time transcription was interrupted. Retry the retained audio explicitly from Recordings."))?;
                 let text = outcome.result?;
                 if text.trim().is_empty() {
                     return Err(crate::realtime::failure(
+                        &j.snapshot.transcription.provider,
                         "no_speech",
                         "No speech detected. Original audio is retained.",
                     ));

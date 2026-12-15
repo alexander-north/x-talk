@@ -12,6 +12,8 @@
     thinkingLabel,
     thinkingValue,
     type SettingsChange,
+    realtimeProviders,
+    openrouterRealtimeModels,
   } from '../settings';
   import { meetings } from '../meetings/ipc';
   import RetentionControl from './RetentionControl.svelte';
@@ -73,6 +75,10 @@
   let shortcutDirty = $derived(JSON.stringify(shortcuts) !== JSON.stringify(settings.shortcuts));
   let contextDirty = $derived(context !== settings.transcription.prompt);
   let configuredText = $derived(['openai', 'openrouter', 'anthropic'].filter((p) => snapshot.credentials[p]));
+  let realtimeAvailable = $derived(
+    realtimeProviders.includes(settings.transcription.provider) &&
+      !!snapshot.credentials[settings.transcription.provider],
+  );
   let configuredSpeech = $derived(
     ['openai', 'openrouter', 'assemblyai', 'elevenlabs', 'deepgram'].filter((p) => snapshot.credentials[p]),
   );
@@ -224,7 +230,7 @@
       if (first) {
         await change((s) => ({
           ...s,
-          transcription_mode: provider === 'elevenlabs' ? s.transcription_mode : 'batch',
+          transcription_mode: realtimeProviders.includes(provider) ? s.transcription_mode : 'batch',
           transcription: { provider, model: first.id, prompt: '', temperature: null },
         }));
         context = settings.transcription.prompt;
@@ -485,18 +491,41 @@
           }}
           ><option value="batch">After recording</option><option
             value="realtime"
-            disabled={settings.transcription.provider !== 'elevenlabs' || !snapshot.credentials.elevenlabs}
-            >Real-time · ElevenLabs</option
+            disabled={!realtimeAvailable}
+            >Real-time · {realtimeAvailable
+              ? providerNames[settings.transcription.provider]
+              : 'ElevenLabs or OpenRouter'}</option
           ></select
         ></label
       >
-      {#if settings.transcription_mode === 'realtime'}<p class="help">
+      {#if settings.transcription_mode === 'realtime' && settings.transcription.provider === 'openrouter'}<label
+          >Real-time model<select
+            aria-label="Real-time model"
+            value={settings.transcription.realtime_model || openrouterRealtimeModels[0].id}
+            disabled={saving > 0}
+            onchange={(e) => {
+              const value = e.currentTarget.value;
+              guard(() =>
+                change((s) => ({ ...s, transcription: { ...s.transcription, realtime_model: value } })),
+              );
+            }}
+            >{#each openrouterRealtimeModels as m}<option value={m.id}>{m.label}</option>{/each}</select
+          ></label
+        >
+        <p class="help">
+          Microphone recordings stream through OpenRouter's alpha real-time service with a live preview.
+          Final text is delivered after Stop. Recording stops automatically after 29 minutes, inside
+          OpenRouter's 30-minute session limit. Vocabulary hints are not sent while streaming; they apply
+          only to imports and retries, which use the batch model above. OpenRouter bills each session by
+          the hour from connection and may change or withdraw the service. Audio is sent while you speak;
+          Cancel cannot recall audio already sent. Connection failures keep the original for manual retry.
+        </p>{:else if settings.transcription_mode === 'realtime'}<p class="help">
           Microphone recordings use Scribe v2 Realtime with a live preview. Final text is delivered after
           Stop. Audio is sent while you speak; Cancel cannot recall audio already sent. Connection failures
           keep the original for manual retry. Imports and retries use the batch model above. Compression,
           silence removal and temperature apply only to batch processing. Up to 50 vocabulary phrases.
         </p>{:else}<p class="help">
-          Audio is sent after Stop. Select ElevenLabs to enable real-time recording.
+          Audio is sent after Stop. Select ElevenLabs or OpenRouter to enable real-time recording.
         </p>{/if}
       {#if !configuredSpeech.length}<button class="subtle-button" onclick={() => openSection('API Keys')}
           >Add a speech provider key</button

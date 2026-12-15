@@ -2,7 +2,20 @@
 #[test]
 #[ignore = "Billable: explicitly authorize ElevenLabs and supply XTALK_LIVE_AUDIO (mono/stereo PCM WAV, at most 60 seconds)."]
 fn realtime_elevenlabs() {
-    use x_talk::realtime::{ElevenLabs, LiveSession};
+    realtime("elevenlabs", "scribe_v2", "");
+}
+/// `XTALK_LIVE_REALTIME_MODEL` selects `elevenlabs/scribe-v3-live` instead of the default.
+#[test]
+#[ignore = "Billable: explicitly authorize OpenRouter (alpha real-time relay) and supply XTALK_LIVE_AUDIO (mono/stereo PCM WAV, at most 60 seconds)."]
+fn realtime_openrouter() {
+    realtime(
+        "openrouter",
+        "elevenlabs/scribe-v2",
+        &std::env::var("XTALK_LIVE_REALTIME_MODEL").unwrap_or_default(),
+    );
+}
+fn realtime(provider: &str, model: &str, streaming: &str) {
+    use x_talk::realtime::{LiveSession, Scribe};
     let fixture = PathBuf::from(
         std::env::var("XTALK_LIVE_AUDIO").expect("Explicitly permitted WAV fixture required"),
     );
@@ -17,13 +30,15 @@ fn realtime_elevenlabs() {
     assert_eq!(spec.sample_format, hound::SampleFormat::Int);
     assert_eq!(spec.bits_per_sample, 16, "Supply 16-bit PCM WAV");
     let config = Transcription {
-        provider: "elevenlabs".into(),
-        model: "scribe_v2".into(),
+        provider: provider.into(),
+        model: model.into(),
         prompt: std::env::var("XTALK_LIVE_CONTEXT").unwrap_or_default(),
         temperature: None,
+        realtime_model: streaming.into(),
     };
+    let streamed = realtime_model(&config).to_string();
     let (session, mut feed) = LiveSession::start(
-        Arc::new(ElevenLabs {
+        Arc::new(Scribe {
             keys: Arc::new(keys()),
         }),
         spec.sample_rate,
@@ -53,9 +68,13 @@ fn realtime_elevenlabs() {
     assert!(!text.trim().is_empty());
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.tmp");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("live-elevenlabs-realtime-transcript.txt"), text).unwrap();
+    std::fs::write(
+        dir.join(format!("live-{provider}-realtime-transcript.txt")),
+        text,
+    )
+    .unwrap();
     println!(
-        "provider=elevenlabs mode=realtime stop_to_final_ms={}",
+        "provider={provider} model={streamed} mode=realtime stop_to_final_ms={}",
         outcome.finalize_ms
     );
 }
@@ -86,9 +105,13 @@ impl CredentialStore for Keys {
 }
 fn keys() -> Keys {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.env");
-    let text = std::fs::read_to_string(path).expect("Private .env required for live checks");
+    // The process environment overrides the file, so a key can be supplied to one run only.
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let environment = std::env::vars()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>();
     let mut keys = HashMap::new();
-    for line in text.lines() {
+    for line in text.lines().chain(environment.iter().map(String::as_str)) {
         if let Some((k, v)) = line.split_once('=') {
             let provider = match k.trim() {
                 "OPEN_AI" | "OPENAI_API_KEY" => "openai",
@@ -96,6 +119,7 @@ fn keys() -> Keys {
                 "ASSEMBLYAI_API_KEY" => "assemblyai",
                 "DEEPGRAM_API_KEY" => "deepgram",
                 "ANTHROPIC_API_KEY" => "anthropic",
+                "OPENROUTER_API_KEY" => "openrouter",
                 _ => continue,
             };
             keys.insert(provider.into(), v.trim().trim_matches(['\'', '"']).into());
