@@ -6269,7 +6269,7 @@ dependencies = [
 
 [[package]]
 name = "x-talk"
-version = "1.8.0"
+version = "1.8.69"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
