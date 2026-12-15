@@ -213,6 +213,7 @@ fn transcript_retry_preserves_old_transform_and_manual_metadata() {
 #[derive(Default)]
 struct Fakes {
     events: Mutex<Vec<String>>,
+    finished: Mutex<Vec<bool>>,
     copy_fail: bool,
     fail_raw_copy: bool,
     fail_final_copy: bool,
@@ -305,6 +306,9 @@ impl Feedback for Fakes {
     fn changed(&self) {}
     fn sound(&self, event: &str) {
         self.events.lock().unwrap().push(format!("sound:{event}"));
+    }
+    fn finished(&self, succeeded: bool) {
+        self.finished.lock().unwrap().push(succeeded);
     }
 }
 fn worker(s: Store, f: Arc<Fakes>) -> Worker {
@@ -541,6 +545,8 @@ async fn transform_failure_keeps_raw_and_next_job_runs() {
             .collect::<Vec<_>>(),
         ["sound:transcribed", "sound:failed", "sound:transcribed"]
     );
+    // The completion indicator follows each job's outcome, in order.
+    assert_eq!(*f.finished.lock().unwrap(), [false, true]);
 }
 #[tokio::test]
 async fn clipboard_failure_is_separate_and_no_stage_repeats() {
@@ -1741,6 +1747,10 @@ async fn cancellation_stops_each_provider_stage_and_preserves_completed_work() {
         assert!(saved.transformed.is_none());
         assert!(store.path(saved.audio.as_ref().unwrap()).unwrap().exists());
         assert_eq!(all(&store)[0].status, "canceled");
+        assert!(
+            fakes.finished.lock().unwrap().is_empty(),
+            "canceled work reports no completion"
+        );
         assert!(!fakes
             .events
             .lock()

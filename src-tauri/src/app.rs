@@ -52,6 +52,15 @@ pub struct AppState {
     pub diagnostics: Diagnostics,
     pub shortcut_error: Mutex<Option<AppError>>,
     pub shortcut_editing: AtomicBool,
+    pub dock: Mutex<DockState>,
+}
+/// Dock badge state and what is currently drawn.
+#[derive(Default)]
+pub struct DockState {
+    indicator: crate::dock::Indicator,
+    shown: Option<crate::dock::Badge>,
+    /// Bumped on every badge change so an older spinner stops.
+    drawn: u64,
 }
 pub struct Playback {
     pub id: String,
@@ -85,6 +94,29 @@ impl Feedback for DesktopFeedback {
                 s.cues.submit(e, false, context);
             }
         }
+    }
+    fn finished(&self, succeeded: bool) {
+        let Some(s) = self.app.try_state::<AppState>() else {
+            return;
+        };
+        let Some(token) = s
+            .dock
+            .lock()
+            .ok()
+            .and_then(|mut dock| dock.indicator.finished(succeeded))
+        else {
+            return;
+        };
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(crate::dock::DONE_FOR).await;
+            if let Some(s) = app.try_state::<AppState>() {
+                if let Ok(mut dock) = s.dock.lock() {
+                    dock.indicator.expire(token);
+                    draw_dock(&app, &mut dock);
+                }
+            }
+        });
     }
 }
 impl CaptureFeedback for DesktopFeedback {
@@ -165,7 +197,61 @@ pub fn configuration_changed(app: &tauri::AppHandle) {
     let _ = app.emit("configuration-changed", ());
 }
 pub fn changed(app: &tauri::AppHandle) {
+    refresh_dock(app, None);
     let _ = app.emit("state-changed", ());
+}
+/// Brings the Dock badge up to date with the queue and, when given, the recording state.
+/// Only macOS has a Dock badge; elsewhere the heart icon and title carry recording alone.
+fn refresh_dock(app: &tauri::AppHandle, recording: Option<bool>) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let Some(s) = app.try_state::<AppState>() else {
+        return;
+    };
+    // Query before locking: the badge must not hold the lock across storage.
+    let busy = crate::commands::operation_busy(&s).unwrap_or(false);
+    let Ok(mut dock) = s.dock.lock() else { return };
+    if let Some(recording) = recording {
+        dock.indicator.set_recording(recording);
+    }
+    dock.indicator.set_busy(busy);
+    draw_dock(app, &mut dock);
+}
+/// Draws the badge if it changed. Callers hold the lock so updates apply in order.
+fn draw_dock(app: &tauri::AppHandle, dock: &mut DockState) {
+    let badge = dock.indicator.badge();
+    if dock.shown == Some(badge) {
+        return;
+    }
+    dock.shown = Some(badge);
+    dock.drawn += 1;
+    set_dock_badge(app, badge.label(0));
+    if badge != crate::dock::Badge::Processing {
+        return;
+    }
+    let (app, drawn) = (app.clone(), dock.drawn);
+    tauri::async_runtime::spawn(async move {
+        for frame in 1.. {
+            tokio::time::sleep(crate::dock::SPIN_EVERY).await;
+            let Some(s) = app.try_state::<AppState>() else {
+                return;
+            };
+            let Ok(dock) = s.dock.lock() else { return };
+            if dock.drawn != drawn {
+                return;
+            }
+            set_dock_badge(&app, badge.label(frame));
+        }
+    });
+}
+fn set_dock_badge(app: &tauri::AppHandle, label: Option<&str>) {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_badge_label(label.map(str::to_owned));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, label);
 }
 pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeting: bool) {
     let active = dictation || meeting;
@@ -208,10 +294,9 @@ pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeti
         };
         let _ = window.set_title(&title);
         set_window_heart(&window, active);
-        // macOS windows have no icon; the Dock tile badge is the taskbar-overlay equivalent.
-        #[cfg(target_os = "macos")]
-        let _ = window.set_badge_label(active.then(|| "REC".to_owned()));
     }
+    // macOS windows have no icon; the Dock tile badge is the taskbar-overlay equivalent.
+    refresh_dock(app, Some(active));
 }
 /// Tray icon: the colored app icon/indicator, or on macOS a monochrome menu bar template
 /// (heart, plus a dot while recording) that adapts to light and dark menu bars.
@@ -566,6 +651,7 @@ pub fn run() {
                 diagnostics,
                 shortcut_error: Mutex::new(None),
                 shortcut_editing: AtomicBool::new(false),
+                dock: Mutex::default(),
             });
             crate::meetings::commands::start_worker(app.handle().clone(), meetings, meeting_provider);
             crate::updates::start(app.handle());
