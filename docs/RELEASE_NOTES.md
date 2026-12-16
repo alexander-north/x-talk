@@ -6,6 +6,17 @@
 - **This is me** in Manage speakers identifies your own turns for that meeting.
 - x-talk now retains the first successful transcription of new dictations, even after edits. Deleting the dictation removes that original too. Granted assistants can read originals.
 
+# Dictation progress on Windows
+
+- After you stop recording, a blue spinner appears on the taskbar and system tray hearts while x-talk processes your dictation. When processing finishes successfully, a green check mark appears for three seconds.
+- You can also follow imports and retries this way. Starting another recording brings back the orange heart immediately.
+
+# Real-time recording through OpenRouter
+
+- **Stream dictation with your OpenRouter key.** Choose OpenRouter under Settings → Providers, set Recording transcription to Real-time, and pick Scribe v2 Realtime or Scribe v3 Live. You get the same live preview as with ElevenLabs.
+- OpenRouter's real-time service is an alpha: it may change, and your account may need access. Each recording stops automatically after 29 minutes, vocabulary hints are not sent while streaming, and OpenRouter bills each session by the hour from connection.
+- Imports and retries keep using the batch model you selected.
+
 # Mac recording and API key fixes
 
 - Replacing a Mac API key now updates the saved entry in place. A failed replacement leaves the previous key available. New requests use the updated key as soon as the save succeeds.

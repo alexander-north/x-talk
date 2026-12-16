@@ -1,3 +1,4 @@
+import {checkWindowHeart} from './check-heart.mjs';
 // Hosted-CI coverage using actual native import/storage/UI, with no microphone or paid requests.
 import {browser,$,expect} from '@wdio/globals';
 import {mkdtempSync,writeFileSync,mkdirSync} from 'node:fs';
@@ -26,7 +27,9 @@ describe('Offline native acceptance',()=>{
   const source=path.join(dir,'synthetic.wav');writeFileSync(source,wav);
   await $('button=Import audio').click();
   execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('../../scripts/native-dialog.ps1',import.meta.url)),'-Path',source],{timeout:90000});
+  checkWindowHeart('processing');
   await browser.waitUntil(async()=>{entry=(await command('history',{offset:0}))[0];return !!entry?.transformed;},{timeout:15000});
+  checkWindowHeart('done');
   if(entry.transcript!=='Acceptance raw transcript.'||entry.transformed!=='Acceptance transformed output.')throw Error('Incorrect pipeline output');
   if(entry.transcription_ms===null||entry.transformation_ms<1100)throw Error('Stage timings missing');
   const job=(await command('state')).jobs.find(j=>j.entry_id===entry.id);
@@ -34,6 +37,8 @@ describe('Offline native acceptance',()=>{
   if(entry.transcript_model!=='elevenlabs / scribe_v2')throw Error('Import did not use batch mode');
   await expect($('[aria-label="Transformed output"]')).toHaveText(entry.transformed);
   mkdirSync('.tmp',{recursive:true});await browser.saveScreenshot('.tmp/offline-recorder.png');
+  await browser.pause(3100);
+  checkWindowHeart('idle');
  });
  it('authorizes a local MCP client, reads synthetic text and revokes access', async()=>{
   await $('button[aria-label="Settings"]').click();

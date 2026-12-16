@@ -52,6 +52,15 @@ pub struct AppState {
     pub diagnostics: Diagnostics,
     pub shortcut_error: Mutex<Option<AppError>>,
     pub shortcut_editing: AtomicBool,
+    pub dock: Mutex<DockState>,
+}
+/// Dock badge state and what is currently drawn.
+#[derive(Default)]
+pub struct DockState {
+    indicator: crate::dock::Indicator,
+    shown: Option<crate::dock::Badge>,
+    /// Bumped on every badge change so an older spinner stops.
+    drawn: u64,
 }
 pub struct Playback {
     pub id: String,
@@ -85,6 +94,29 @@ impl Feedback for DesktopFeedback {
                 s.cues.submit(e, false, context);
             }
         }
+    }
+    fn finished(&self, succeeded: bool) {
+        let Some(s) = self.app.try_state::<AppState>() else {
+            return;
+        };
+        let Some(token) = s
+            .dock
+            .lock()
+            .ok()
+            .and_then(|mut dock| dock.indicator.finished(succeeded))
+        else {
+            return;
+        };
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(crate::dock::DONE_FOR).await;
+            if let Some(s) = app.try_state::<AppState>() {
+                if let Ok(mut dock) = s.dock.lock() {
+                    dock.indicator.expire(token);
+                    draw_dock(&app, &mut dock);
+                }
+            }
+        });
     }
 }
 impl CaptureFeedback for DesktopFeedback {
@@ -166,8 +198,111 @@ pub fn configuration_changed(app: &tauri::AppHandle) {
 }
 pub fn changed(app: &tauri::AppHandle) {
     crate::mcp::desktop::changed(app);
+    refresh_dock(app, None);
     let _ = app.emit("state-changed", ());
 }
+/// Brings the Dock badge up to date with the queue and, when given, the recording state.
+/// Windows renders the same states on the taskbar and tray hearts.
+fn refresh_dock(app: &tauri::AppHandle, recording: Option<bool>) {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return;
+    }
+    let Some(s) = app.try_state::<AppState>() else {
+        return;
+    };
+    // Query before locking: the badge must not hold the lock across storage.
+    let busy = crate::commands::operation_busy(&s).unwrap_or(false);
+    let Ok(mut dock) = s.dock.lock() else { return };
+    if let Some(recording) = recording {
+        dock.indicator.set_recording(recording);
+    }
+    dock.indicator.set_busy(busy);
+    draw_dock(app, &mut dock);
+}
+/// Draws the badge if it changed. Callers hold the lock so updates apply in order.
+fn draw_dock(app: &tauri::AppHandle, dock: &mut DockState) {
+    let badge = dock.indicator.badge();
+    if dock.shown == Some(badge) {
+        return;
+    }
+    dock.shown = Some(badge);
+    dock.drawn += 1;
+    set_dock_badge(app, badge, 0);
+    if badge != crate::dock::Badge::Processing {
+        return;
+    }
+    let (app, drawn) = (app.clone(), dock.drawn);
+    tauri::async_runtime::spawn(async move {
+        for frame in 1.. {
+            tokio::time::sleep(crate::dock::SPIN_EVERY).await;
+            let Some(s) = app.try_state::<AppState>() else {
+                return;
+            };
+            let Ok(dock) = s.dock.lock() else { return };
+            if dock.drawn != drawn {
+                return;
+            }
+            set_dock_badge(&app, badge, frame);
+        }
+    });
+}
+fn set_dock_badge(app: &tauri::AppHandle, badge: crate::dock::Badge, frame: usize) {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_badge_label(badge.label(frame).map(str::to_owned));
+    }
+    #[cfg(windows)]
+    {
+        // Queue both changes together. Tray setters can wait for the UI thread,
+        // which must remain free to acquire the indicator lock.
+        let target = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let icon = status_heart(badge, frame);
+            if let Some(tray) = target.tray_by_id("main") {
+                let _ = tray.set_icon(Some(icon.clone()));
+                // Recording has its own labels for meetings and microphone warnings.
+                if frame == 0 && badge != crate::dock::Badge::Recording {
+                    let label = match badge {
+                        crate::dock::Badge::Processing => "Processing",
+                        crate::dock::Badge::Done => "Processing complete",
+                        _ => "Ready",
+                    };
+                    let _ = tray.set_tooltip(Some(format!("x-talk · {label}")));
+                }
+            }
+            if let Some(window) = target.get_webview_window("main") {
+                set_window_heart(&window, icon);
+            }
+        });
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (app, badge, frame);
+}
+
+#[cfg(windows)]
+fn status_heart(badge: crate::dock::Badge, frame: usize) -> tauri::image::Image<'static> {
+    use crate::dock::Badge;
+    use tauri::image::Image;
+    static FRAMES: std::sync::OnceLock<[Image<'static>; 4]> = std::sync::OnceLock::new();
+    match badge {
+        Badge::None => tray_image(false),
+        Badge::Recording => tray_image(true),
+        Badge::Done => Image::from_bytes(include_bytes!("../icons/done.png")).expect("done heart"),
+        Badge::Processing => {
+            let frames = FRAMES.get_or_init(|| {
+                [
+                    &include_bytes!("../icons/processing-0.png")[..],
+                    &include_bytes!("../icons/processing-1.png")[..],
+                    &include_bytes!("../icons/processing-2.png")[..],
+                    &include_bytes!("../icons/processing-3.png")[..],
+                ]
+                .map(|png| Image::from_bytes(png).expect("processing heart"))
+            });
+            frames[frame % frames.len()].clone()
+        }
+    }
+}
+
 pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeting: bool) {
     let active = dictation || meeting;
     let label = if meeting {
@@ -189,9 +324,12 @@ pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeti
     if let Some(tray) = app.tray_by_id("main") {
         // Plain set_icon clears the macOS template flag; this sets both at once (set_icon
         // elsewhere).
+        #[cfg(not(windows))]
         let _ =
             tray.set_icon_with_as_template(Some(menu_bar_image(active)), cfg!(target_os = "macos"));
-        let _ = tray.set_tooltip(Some(format!("x-talk · {label}")));
+        if !cfg!(windows) || active {
+            let _ = tray.set_tooltip(Some(format!("x-talk · {label}")));
+        }
     }
     if let Some(window) = app.get_webview_window("main") {
         let base = app
@@ -208,11 +346,10 @@ pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeti
             base.to_owned()
         };
         let _ = window.set_title(&title);
-        set_window_heart(&window, active);
-        // macOS windows have no icon; the Dock tile badge is the taskbar-overlay equivalent.
-        #[cfg(target_os = "macos")]
-        let _ = window.set_badge_label(active.then(|| "REC".to_owned()));
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = window.set_icon(tray_image(active));
     }
+    refresh_dock(app, Some(active));
 }
 /// Tray icon: the colored app icon/indicator, or on macOS a monochrome menu bar template
 /// (heart, plus a dot while recording) that adapts to light and dark menu bars.
@@ -232,33 +369,25 @@ fn menu_bar_image(active: bool) -> tauri::image::Image<'static> {
     }
 }
 
-fn set_window_heart(window: &tauri::WebviewWindow, active: bool) {
-    #[cfg(target_os = "macos")]
-    let _ = (window, active);
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = window.set_icon(tray_image(active));
-
-    #[cfg(windows)]
-    {
-        let icon = tray_image(active);
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SendMessageW, ICON_BIG, ICON_SMALL, WM_GETICON, WM_SETICON,
-        };
-        let target = window.clone();
-        let _ = window.run_on_main_thread(move || {
-            let Ok(hwnd) = target.hwnd() else { return };
-            // Tauri sets and owns ICON_SMALL only. Let the taskbar borrow that
-            // same handle, detaching it before Tauri releases the previous one.
-            // SAFETY: all icon changes run on the owning window thread, and
-            // SendMessageW completes synchronously. Never free Tauri's handle.
-            unsafe { SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, 0) };
-            let _ = target.set_icon(icon);
-            unsafe {
-                let heart = SendMessageW(hwnd.0, WM_GETICON, ICON_SMALL as usize, 0);
-                SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, heart);
-            }
-        });
-    }
+#[cfg(windows)]
+fn set_window_heart(window: &tauri::WebviewWindow, icon: tauri::image::Image<'static>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SendMessageW, ICON_BIG, ICON_SMALL, WM_GETICON, WM_SETICON,
+    };
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(hwnd) = target.hwnd() else { return };
+        // Tauri sets and owns ICON_SMALL only. Let the taskbar borrow that
+        // same handle, detaching it before Tauri releases the previous one.
+        // SAFETY: all icon changes run on the owning window thread, and
+        // SendMessageW completes synchronously. Never free Tauri's handle.
+        unsafe { SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, 0) };
+        let _ = target.set_icon(icon);
+        unsafe {
+            let heart = SendMessageW(hwnd.0, WM_GETICON, ICON_SMALL as usize, 0);
+            SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, heart);
+        }
+    });
 }
 
 // The recording glint is part of the heart. A separate taskbar overlay
@@ -485,7 +614,7 @@ pub fn run() {
                 keys
             };
             let providers = Arc::new(Providers::new(keys.clone())?);
-            let streaming: Arc<dyn crate::realtime::StreamingProvider> = Arc::new(crate::realtime::ElevenLabs { keys: keys.clone() });
+            let streaming: Arc<dyn crate::realtime::StreamingProvider> = Arc::new(crate::realtime::Scribe { keys: keys.clone() });
             #[cfg(feature = "test-providers")]
             let streaming: Arc<dyn crate::realtime::StreamingProvider> = if crate::test_support::enabled() {
                 Arc::new(crate::test_support::TestProviders)
@@ -568,6 +697,7 @@ pub fn run() {
                 diagnostics,
                 shortcut_error: Mutex::new(None),
                 shortcut_editing: AtomicBool::new(false),
+                dock: Mutex::default(),
             });
             crate::mcp::desktop::start(app.handle().clone());
             crate::meetings::commands::start_worker(app.handle().clone(), meetings, meeting_provider);
@@ -585,7 +715,10 @@ pub fn run() {
             }
             if let Some(w) = app.get_webview_window("main") {
                 w.set_always_on_top(settings.topmost)?;
-                set_window_heart(&w, false);
+                #[cfg(windows)]
+                set_window_heart(&w, tray_image(false));
+                #[cfg(not(any(windows, target_os = "macos")))]
+                w.set_icon(tray_image(false))?;
             }
             use tauri::menu::{MenuBuilder, MenuItemBuilder};
             let mut menu = MenuBuilder::new(app);

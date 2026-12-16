@@ -117,6 +117,9 @@ pub struct Transcription {
     pub model: String,
     pub prompt: String,
     pub temperature: Option<f64>,
+    /// OpenRouter's real-time model. Empty selects the provider's default.
+    #[serde(default)]
+    pub realtime_model: String,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -131,10 +134,43 @@ pub struct RealtimeOutcome {
     /// Time from Stop until all streamed audio has a final transcript.
     pub finalize_ms: u64,
 }
+/// Real-time models OpenRouter relays; the first is the default.
+pub const OPENROUTER_REALTIME: [&str; 2] =
+    ["elevenlabs/scribe-v2-realtime", "elevenlabs/scribe-v3-live"];
+/// The model a real-time microphone recording streams to.
+pub fn realtime_model(t: &Transcription) -> &str {
+    match t.provider.as_str() {
+        "openrouter" if t.realtime_model.is_empty() => OPENROUTER_REALTIME[0],
+        "openrouter" => &t.realtime_model,
+        _ => "scribe_v2_realtime",
+    }
+}
+/// Longest microphone recording. OpenRouter ends a real-time session at 30 minutes, so stop
+/// early enough for the final segment to be confirmed inside it.
+pub fn recording_limit_seconds(mode: TranscriptionMode, t: &Transcription) -> u64 {
+    if mode == TranscriptionMode::Realtime && t.provider == "openrouter" {
+        29 * 60
+    } else {
+        3600
+    }
+}
+fn validate_realtime_model(t: &Transcription) -> Result<()> {
+    if t.realtime_model.is_empty()
+        || (t.provider == "openrouter" && OPENROUTER_REALTIME.contains(&t.realtime_model.as_str()))
+    {
+        return Ok(());
+    }
+    Err(AppError::input("Unsupported real-time model."))
+}
 pub fn validate_realtime(t: &Transcription) -> Result<()> {
+    validate_realtime_model(t)?;
+    if t.provider == "openrouter" {
+        // Vocabulary hints are not sent: the relay refuses them.
+        return validate_context(t);
+    }
     if t.provider != "elevenlabs" || t.model != "scribe_v2" {
         return Err(AppError::input(
-            "Real-time recording requires ElevenLabs. Imports and retries use Scribe v2.",
+            "Real-time recording requires ElevenLabs or OpenRouter.",
         ));
     }
     validate_context(t)?;
@@ -313,6 +349,7 @@ impl Default for Settings {
                 model: "gpt-transcribe".into(),
                 prompt: String::new(),
                 temperature: None,
+                realtime_model: String::new(),
             },
             transform: false,
             preset_id: Preset::seed().id,
@@ -354,6 +391,7 @@ impl Settings {
             "transcription",
         )?;
         validate_temperature(self.transcription.temperature, m.temperature)?;
+        validate_realtime_model(&self.transcription)?;
         if !m.prompt && !self.transcription.prompt.is_empty() {
             return Err(AppError::input(
                 "This model does not support a context prompt.",

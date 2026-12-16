@@ -10,7 +10,7 @@ use x_talk::{
     domain::*,
     media::{Ffmpeg, MediaProcessor, PreparedAudio},
     providers::{Providers, TranscriptionProvider},
-    realtime::{ElevenLabs, LiveSession},
+    realtime::{LiveSession, Scribe},
 };
 
 #[derive(Deserialize)]
@@ -96,6 +96,7 @@ fn compare_elevenlabs() {
         model: "scribe_v2".into(),
         prompt: String::new(),
         temperature: None,
+        realtime_model: String::new(),
     };
     let mut failures = 0;
     for round in first_round..=rounds {
@@ -133,7 +134,7 @@ fn compare_elevenlabs() {
                     let first_copy = first.clone();
                     let began = Instant::now();
                     let (session, mut feed) = LiveSession::start(
-                        Arc::new(ElevenLabs { keys: keys.clone() }),
+                        Arc::new(Scribe { keys: keys.clone() }),
                         spec.sample_rate,
                         spec.channels,
                         config.clone(),

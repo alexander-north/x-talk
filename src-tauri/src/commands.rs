@@ -21,7 +21,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
         )
     })?
 }
-fn operation_busy(s: &AppState) -> Result<bool> {
+pub(crate) fn operation_busy(s: &AppState) -> Result<bool> {
     Ok(s.test_active.load(Ordering::Acquire)
         || s.importing.load(Ordering::Acquire)
         || s.store.processing_busy()?)

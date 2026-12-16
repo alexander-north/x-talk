@@ -445,7 +445,12 @@ fn start(
         let fault = Arc::new(AtomicU8::new(0));
         let samples = Arc::new(AtomicU64::new(0));
         let ready = Arc::new(AtomicBool::new(false));
-        let max_samples = config.sample_rate() as u64 * config.channels() as u64 * 3600;
+        let max_samples = config.sample_rate() as u64
+            * config.channels() as u64
+            * recording_limit_seconds(
+                journal.snapshot.transcription_mode,
+                &journal.snapshot.transcription,
+            );
         let stream_config: cpal::StreamConfig = config.clone().into();
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => build::<f32>(

@@ -1,3 +1,4 @@
+import {checkWindowHeart} from './check-heart.mjs';
 import {browser,$,expect} from '@wdio/globals';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
@@ -95,6 +96,7 @@ describe('Warm glass recorder and serial processing',()=>{
   if(!await rejected('retry',{id:entry.id,revision:entry.revision,kind:'transcribe'}))throw Error('Retry was admitted during processing');
   await $('button[aria-label="Cancel processing"]').click();
   await browser.waitUntil(async()=>!(await command('state')).operation_busy);
+  checkWindowHeart('idle');
   if(!(await command('entry',{id:entry.id})).audio)throw Error('Cancel lost saved original');
  });
  it('shows the iris then transformation, and cancellation preserves the completed transcript',async()=>{

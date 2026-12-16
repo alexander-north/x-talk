@@ -7,6 +7,7 @@ pub mod commands;
 pub mod credentials;
 pub mod cues;
 pub mod diagnostics;
+pub mod dock;
 pub mod domain;
 pub mod jobs;
 pub mod mcp;

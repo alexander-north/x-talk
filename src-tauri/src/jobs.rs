@@ -19,6 +19,9 @@ pub trait Feedback: Send + Sync {
     fn sound_in_context(&self, event: &str, _context: Option<u64>) {
         self.sound(event);
     }
+    /// A job left the worker without being canceled; `succeeded` is false for failed,
+    /// paused and unknown outcomes. Precedes the final `changed`.
+    fn finished(&self, _succeeded: bool) {}
 }
 pub struct Worker {
     pub store: Store,
@@ -89,6 +92,7 @@ impl Worker {
             self.feedback.changed();
             return Ok(true);
         }
+        let succeeded = result.is_ok();
         if let Err(mut e) = result {
             e.stage = j.stage.clone();
             tracing::warn!(stage = j.stage, category = e.category, "stage_failed");
@@ -135,6 +139,7 @@ impl Worker {
         );
         let _ = tokio::fs::remove_dir_all(self.store.root.join("tmp").join(&j.id)).await;
         self.store.retention()?;
+        self.feedback.finished(succeeded);
         self.feedback.changed();
         Ok(true)
     }
@@ -213,10 +218,11 @@ impl Worker {
                 // Native-rate float recordings can exceed the import size limit within 60 minutes.
                 self.media.inspect(&self.store.path(&relative)?).await?;
                 self.stage(j, "transcribing").await?;
-                let outcome = j.realtime.clone().ok_or_else(|| crate::realtime::failure("stream_interrupted", "Real-time transcription was interrupted. Retry the retained audio explicitly from Recordings."))?;
+                let outcome = j.realtime.clone().ok_or_else(|| crate::realtime::failure(&j.snapshot.transcription.provider, "stream_interrupted", "Real-time transcription was interrupted. Retry the retained audio explicitly from Recordings."))?;
                 let text = outcome.result?;
                 if text.trim().is_empty() {
                     return Err(crate::realtime::failure(
+                        &j.snapshot.transcription.provider,
                         "no_speech",
                         "No speech detected. Original audio is retained.",
                     ));
