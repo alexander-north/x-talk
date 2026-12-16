@@ -55,6 +55,7 @@ pub fn changed(app: &tauri::AppHandle) {
             .unwrap_or(false);
         crate::app::recording_indicator(app, dictation, meeting);
     }
+    crate::mcp::desktop::changed(app);
     let _ = app.emit("meetings-changed", ());
 }
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {

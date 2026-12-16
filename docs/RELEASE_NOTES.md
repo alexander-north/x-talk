@@ -1,3 +1,11 @@
+# Search your conversations
+
+- **Meetings** now searches the entire transcript and current brief. Select a speaker and time in the results to jump to that part of the conversation.
+- **Transcripts** shows the words around a match. To also find related ideas in both libraries, download the optional English search model in Settings → General. Search runs locally.
+- **Settings → MCP** lets trusted local assistants search and read selected text libraries and count phrases. Access starts off. A client can send results to an external model. Revoke access at any time. Audio is excluded.
+- **This is me** in Manage speakers identifies your own turns for that meeting.
+- x-talk now retains the first successful transcription of new dictations, even after edits. Deleting the dictation removes that original too. Granted assistants can read originals.
+
 # Mac recording and API key fixes
 
 - Replacing a Mac API key now updates the saved entry in place. A failed replacement leaves the previous key available. New requests use the updated key as soon as the save succeeds.

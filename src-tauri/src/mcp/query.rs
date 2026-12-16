@@ -134,7 +134,7 @@ fn read(index: &Index, args: &Value) -> Result<Value, Error> {
     }
     Ok(json!({"record":d.meta(),"parts":parts,"next_offset":more.then_some(next)}))
 }
-fn excerpt(text: &str, word: usize) -> String {
+pub(super) fn excerpt(text: &str, word: usize) -> String {
     let mut prev = false;
     let start = text
         .char_indices()

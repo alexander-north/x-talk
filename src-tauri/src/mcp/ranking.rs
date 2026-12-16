@@ -4,7 +4,7 @@ use super::{
     model::{Model, Vector},
 };
 
-const PASSAGE: usize = 80;
+pub(super) const PASSAGE: usize = 80;
 const MIN_SIMILARITY: f32 = 0.32;
 
 // Keep names, negations and time words. Only trim framing in a topic,
@@ -97,6 +97,11 @@ impl<'a> Topic<'a> {
         self.semantic.is_some()
     }
 
+    pub(super) fn similarity(&self, vector: &Vector) -> f32 {
+        self.semantic
+            .as_ref()
+            .map_or(0., |(_, q)| vector.iter().zip(q).map(|(a, b)| a * b).sum())
+    }
     pub fn consider(
         &self,
         part: &mut Part,
@@ -110,15 +115,11 @@ impl<'a> Topic<'a> {
         }
         for (i, chunk) in part.tokens.chunks(PASSAGE).enumerate() {
             let overlap = self.terms.iter().filter(|w| chunk.contains(w)).count();
-            let similarity = if let Some((model, q)) = &self.semantic {
+            let similarity = if let Some((model, _)) = &self.semantic {
                 if part.vectors.len() <= i {
                     part.vectors.push(model.encode(chunk));
                 }
-                part.vectors[i]
-                    .iter()
-                    .zip(q)
-                    .map(|(a, b)| a * b)
-                    .sum::<f32>()
+                self.similarity(&part.vectors[i])
             } else {
                 0.
             };

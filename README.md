@@ -72,11 +72,17 @@ One OpenRouter key covers dictation (GPT Transcribe, Whisper, or ElevenLabs Scri
 - Recordings and text stay under `%LOCALAPPDATA%\com.xander.xtalk` on Windows and `~/Library/Application Support/com.xander.xtalk` on a Mac. Preview and confirm audio retention changes in Settings. Re-importing matching audio after it expires offers to restore it to the existing meeting without a provider request. Restored audio counts as the newest for retention. Deleting local recordings doesn't delete copies already sent to providers.
 - No built-in analytics or diagnostic uploads. Diagnostic logs are local, on by default, and exclude credentials, audio, transcript text, and filenames. Find or disable them in General. Review logs before sharing them.
 
+## Search your history
+
+Search **Transcripts** for words in a dictation or its cleaned text. Search **Meetings** across titles, briefs and full transcripts. Select a matching speaker and timestamp to jump to that turn.
+
+For related ideas, choose **Settings → General → Semantic search** and download the optional English model (31 MB). Search runs locally. Direct matches appear first, followed by suggestions marked **Related**. No assistant setup is required.
+
 ## Connect a local AI assistant
 
 In **Settings → MCP**, name a trusted client, choose Dictations and/or Meetings and select **Grant read access**. Copy the one-time JSON into your client's local stdio MCP settings. For clients with separate fields, use the generated command, arguments and environment. Keep the token private. Leave x-talk running in the tray. **Revoke** stops new reads. Clients can retain results and forward them to a hosted model.
 
-Try “Find my five longest dictations from last week” or “How often did I say ‘um’ per thousand words?” Search checks both your dictation transcript and its current cleaned output. Each recording appears once. Ask for the transcript alone to verify what was said. The optional English model adds offline topic matching. In **Manage speakers**, choose **This is me** for personal meeting searches. Text access includes saved originals even after edits. From this version onward, x-talk keeps the first successful transcription it receives per dictation until you delete the entry or clear dictations.
+Try “Find my five longest dictations from last week” or “How often did I say ‘um’ per thousand words?” Search checks both your dictation transcript and its current cleaned output. Each recording appears once. Ask for the transcript alone to verify what was said. See the [local assistant guide](docs/MCP.md) for examples and troubleshooting. In **Manage speakers**, choose **This is me** for personal meeting searches. Text access includes saved originals even after edits. From this version onward, x-talk keeps the first successful transcription it receives per dictation until you delete the entry or clear dictations.
 
 ## Found something weird?
 

@@ -9,7 +9,11 @@ export interface DiagnosticStatus { version: string; build_id: string; commit: s
 export interface AppState { operation_busy:boolean; operation_stage:string|null; diagnostics: DiagnosticStatus; recovery_warnings: Failure[]; settings: Settings; transformation: Transformation; jobs: Job[]; capture: { mic_quiet?: boolean; live?: {text:string;status:string;error:Failure|null}|null; finalizing?:boolean; active: boolean; started: string | null; error: Failure | null }; devices: { id: string; name: string }[]; credentials: Record<string, boolean>; models: Model[]; shortcut_error: Failure | null; playing: string | null }
 
 export interface RecordingQuery {search:string;sort:string;descending:boolean;offset:number;page_size?:number}
-export interface RecordingPage {entries:Entry[];total:number}
+export interface SearchMatch {
+ id:string; revision:number; field:'transcript'|'transformed'|'brief'; text:string;
+ speaker:string|null; turn:{id:string; start:number; generation:string}|null; related:boolean;
+}
+export interface RecordingPage {entries:Entry[];total:number;related:SearchMatch[]}
 export interface Playback {id:string;paused:boolean;position:number;duration:number}
 
 export interface Progress { operation_busy:boolean; operation_stage:string|null; jobs:Job[]; capture:AppState["capture"]; latest:Entry|null; playback:Playback|null; diagnostics:DiagnosticStatus }

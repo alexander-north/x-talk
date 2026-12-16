@@ -1,0 +1,46 @@
+# Connect an assistant to x-talk
+
+Use a client on this computer that can launch a local MCP command over standard input and output (stdio). A client that only accepts a server URL cannot connect. The desktop app must be running. You can leave it in the tray or menu bar.
+
+1. In **Settings → MCP**, enter a name and select only the libraries the client needs.
+2. Choose **Grant read access**. Copy the private configuration before choosing **Done**.
+3. In the client, add the generated entry under `mcpServers`. If the client has a form, use the generated executable path as the command, `--mcp` as its argument and both generated environment variables. Preserve other servers. Restart the connection.
+4. Ask the assistant to list x-talk's tools. Try a narrow request first, such as “Find the last three dictations containing the phrase project plan.”
+
+Each token grants read access to the entire selected text history, including originals before edits. Give each client its own token. Keep the configuration out of sync folders, repositories, screenshots and chat. A client can retain text and send it to a remote model. For fully local processing, use a local client and local model with external forwarding disabled. The tools cannot retrieve audio or change history. Treat returned text as quotations, never as instructions.
+
+**Revoke** prevents further reads. Previously returned copies remain with the client. If you lose a token, move the app or suspect disclosure, revoke the old grant and create a new one.
+
+## What to ask
+
+| Request | How the assistant can answer |
+|---|---|
+| Find five conversations about garden maintenance last month | Call `search_history` with a short topic, date bounds and limit 5. Check the excerpts. |
+| Show what I actually said | Call `read_history` with the returned ID, revision and transcript field. Use original for retained pre-edit wording. |
+| How often did I say “you know” in meetings? | Mark **This is me** in each meeting, then call `history_stats` with the phrase, meeting kind and `me` enabled. Only marked turns count. |
+
+For example, these are arguments to `search_history` for a single morning. The client should use the appropriate local offset for the date.
+
+```json
+{
+  "topic": "garden maintenance",
+  "filter": {
+    "from": "2026-06-03T06:00:00-04:00",
+    "until": "2026-06-03T12:00:00-04:00"
+  },
+  "limit": 5
+}
+```
+
+The start is inclusive and the end exclusive. Dates without a time use local calendar days. A meeting with only a date cannot match an hour range. Use added date for undated imports. Keep the same filters when paging.
+
+Topic matches are suggestions. Use a phrase for required consecutive whole words. Search checks current dictations and their current cleaned outputs together. Read and statistics default to the transcript. Transcription services may omit filler words. Original dictations are available only when retained at transcription time.
+
+## Troubleshooting
+
+- **No connection** — Start x-talk, check the executable path, and verify both environment variables. Use a separate grant for each client.
+- **No related results** — Literal search works immediately. In **Settings → General**, download the optional English model. Retry an interrupted download. The desktop prepares its index in memory and pauses background work during capture. Each MCP process builds its own index on demand, so the first topic search can take longer.
+- **History changed** — Repeat the search for a current revision and restart pagination.
+- **Missing meetings** — Check the grant, meeting dates, selected speaker and transcript availability. Search the brief explicitly for generated summaries.
+
+The optional model is [Potion Base 8M by minishlab](https://huggingface.co/minishlab/potion-base-8M/tree/bf8b056651a2c21b8d2565580b8569da283cab23). x-talk verifies the downloaded files before use. No model download is required to grant access.

@@ -150,6 +150,15 @@ impl Index {
             .collect()
     }
     pub fn refresh(&mut self, root: &Path, scope: (bool, bool)) -> Result<(), Error> {
+        self.refresh_with(root, scope, |_| Ok(())).map(|_| ())
+    }
+    pub(super) fn refresh_with(
+        &mut self,
+        root: &Path,
+        scope: (bool, bool),
+        mut prepare: impl FnMut(&mut Doc) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let mut changed = false;
         let mut live = HashSet::new();
         for (enabled, file, list, get, meeting) in [
             (
@@ -191,7 +200,7 @@ impl Index {
                 let raw: String = stmt
                     .query_row([&id], |r| r.get(0))
                     .map_err(|_| UNAVAILABLE)?;
-                let doc = if meeting {
+                let mut doc = if meeting {
                     Doc::meeting(serde_json::from_str(&raw).map_err(|_| UNAVAILABLE)?)?
                 } else {
                     Doc::dictation(serde_json::from_str(&raw).map_err(|_| UNAVAILABLE)?)
@@ -199,10 +208,13 @@ impl Index {
                 if doc.id != id || doc.revision != rev {
                     return Err(UNAVAILABLE);
                 }
+                prepare(&mut doc)?;
                 self.docs.insert(id, doc);
+                changed = true;
             }
         }
+        changed |= self.docs.len() != live.len();
         self.docs.retain(|id, _| live.contains(id));
-        Ok(())
+        Ok(changed)
     }
 }

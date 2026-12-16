@@ -165,6 +165,7 @@ pub fn configuration_changed(app: &tauri::AppHandle) {
     let _ = app.emit("configuration-changed", ());
 }
 pub fn changed(app: &tauri::AppHandle) {
+    crate::mcp::desktop::changed(app);
     let _ = app.emit("state-changed", ());
 }
 pub(crate) fn recording_indicator(app: &tauri::AppHandle, dictation: bool, meeting: bool) {
@@ -568,6 +569,7 @@ pub fn run() {
                 shortcut_error: Mutex::new(None),
                 shortcut_editing: AtomicBool::new(false),
             });
+            crate::mcp::desktop::start(app.handle().clone());
             crate::meetings::commands::start_worker(app.handle().clone(), meetings, meeting_provider);
             crate::updates::start(app.handle());
             let settings = store.settings()?;
@@ -698,6 +700,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             crate::mcp::access::mcp_access,
+            crate::mcp::desktop::meeting_search,
             crate::meetings::commands::meeting_play,
             crate::meetings::commands::meeting_devices,
             crate::meetings::commands::meeting_monitor,

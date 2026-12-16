@@ -97,6 +97,12 @@ describe('Offline native acceptance',()=>{
    const page=await command('recordings',{query:{search,sort:'created',descending:true,offset:0}});
    if(page.total!==1)throw Error('Search failed for '+search);
   }
+  if(process.env.XTALK_TEST_MODEL_DIR){
+   const search=$('input[aria-label="Search recordings"]');
+   await search.setValue('transcript raw acceptance');
+   await expect($('.table-text-cell + .badge')).toHaveText('Related');
+   await $('button[aria-label="Clear search"]').click();
+  }
   await $('button[title="Edit recording"]').click();await $('dialog textarea').setValue('Changed raw words');await $('button=Save changes').click();
   await expect($('.badge.stale')).toHaveText('Out of date');
   await $('input[aria-label="Search recordings"]').setValue('no match');

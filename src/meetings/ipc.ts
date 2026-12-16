@@ -16,6 +16,7 @@ export interface View {me:string|null;restore_title:string|null;meeting:Meeting;
 export interface ImportPreview {token:string;filename:string;inspection:{duration:number;audio_streams:number;video:boolean;channels:number}}
 export type Edit={kind:'mark_me';speaker:string|null}|{kind:'metadata';title?:string;call_at?:string}|{kind:'correct';turn:string;correction:{text:string|null;speaker:string|null}|null;speaker_name?:string;name_target?:string}|{kind:'name';speaker:string;name:string}|{kind:'merge';from:string;into:string}|{kind:'undo_merge'}|{kind:'retry';transcription:boolean};
 export const meetings={
+ search:(query:string)=>invoke<import('../types').SearchMatch[]>('meeting_search',{query}),
  play:(id:string,start=0,paused=false)=>invoke<void>('meeting_play',{id,start,paused}),
  devices:()=>invoke<{microphones:{id:string;name:string}[];outputs:{id:string;name:string}[]}>('meeting_devices'),
  monitor:(options:CaptureOptions|null)=>invoke<MonitorStatus>('meeting_monitor',{options}),

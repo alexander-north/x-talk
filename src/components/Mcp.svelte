@@ -54,13 +54,7 @@
       <label class="check"><input type="checkbox" bind:checked={meeting} /> Meetings</label>
     </div>
     <button class="primary" disabled={!!busy || !name.trim() || !(dictation || meeting)} onclick={() => run('create', name)}>Grant read access</button>
-    <h3>Semantic search</h3>
-    {#if status.installed}
-      <p>English model installed · Search runs offline</p>
-    {:else}
-      <p class="help">Keyword search is available now. Download minishlab’s Potion Base 8M from Hugging Face (31 MB) to also find related ideas in English. No history is uploaded.</p>
-      <button disabled={!!busy} onclick={() => run('download')}>{busy === 'download' ? 'Downloading…' : 'Download search model'}</button>
-    {/if}
+    {#if !status.installed}<p class="help">To find related ideas offline, download the search model in General.</p>{/if}
   {/if}
 {/if}
 

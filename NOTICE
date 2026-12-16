@@ -9,5 +9,9 @@ FFmpeg under LGPL 2.1 or later as separate executables; see binaries/NOTICE.txt,
 binaries/FFmpeg-LICENSE.txt, and binaries/THIRD-PARTY-NOTICES.txt.
 Corresponding FFmpeg source and the build recipe accompany release downloads.
 
+Optional English search uses Potion Base 8M by minishlab. The model is
+downloaded separately from https://huggingface.co/minishlab/potion-base-8M
+on request. The upstream model card provides its terms and attribution.
+
 The Apache license does not grant trademark rights. Modified distributions must
 not imply endorsement by the x-talk maintainers.

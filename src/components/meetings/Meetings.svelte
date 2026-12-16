@@ -17,7 +17,7 @@
   import { notify } from '../../notifications';
   import Activity from '../Activity.svelte';
   import AudioPlayer from '../AudioPlayer.svelte';
-  import type { Playback } from '../../types';
+  import type { Playback, SearchMatch } from '../../types';
   let {
     playback,
     refreshPlayback,
@@ -46,7 +46,7 @@
   let page = $state(0),
     pageSize = $state(50);
   $effect(() => {
-    if (page > 0 && page * pageSize >= filtered.length)
+    if (!searching && page > 0 && page * pageSize >= filtered.length)
       page = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
   });
   import Icon from '../Icon.svelte';
@@ -74,9 +74,46 @@
   const current = $derived(selected?.meeting);
   const transcript = $derived(current?.transcript);
   const brief = $derived(current?.brief.content);
-  const filtered = $derived(
-    rows.filter((m) => `${m.title} ${m.preview ?? ''}`.toLowerCase().includes(search.toLowerCase())),
-  );
+  let results = $state<SearchMatch[]>([]);
+  let indexVersion = $state(0);
+  let searching = $state(false);
+  let searchError = $state('');
+  $effect(() => {
+    const text = search.trim();
+    // Keep revision-matched evidence visible while the same query refreshes.
+    // Clearing it on every import update can collapse an entire page.
+    searchError = '';
+    searching = !!text && !current;
+    if (!text || current) return;
+    void rows;
+    void indexVersion;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const hits = await meetings.search(text);
+        if (!cancelled) results = hits;
+      } catch (e) {
+        if (!cancelled) searchError = message(e);
+      } finally {
+        if (!cancelled) searching = false;
+      }
+    }, 220);
+    return () => { cancelled = true; clearTimeout(timer); };
+  });
+  const matches = $derived(new Map(results.map((hit) => [hit.id, hit])));
+  const filtered = $derived.by(() => {
+    const text = search.trim().toLowerCase();
+    if (!text) return rows;
+    const direct: Summary[] = [];
+    const nearby = new Map<string, Summary>();
+    for (const row of rows) {
+      const hit = matches.get(row.id);
+      if (row.title.toLowerCase().includes(text) || row.preview?.toLowerCase().includes(text) ||
+          (hit?.revision === row.revision && !hit.related)) direct.push(row);
+      else if (hit?.revision === row.revision) nearby.set(row.id, row);
+    }
+    return direct.concat(results.flatMap((h) => nearby.has(h.id) ? [nearby.get(h.id)!] : []));
+  });
   const turns = $derived(
     (transcript?.turns ?? []).filter(
       (t) =>
@@ -126,8 +163,8 @@
       busy = false;
     }
   }
-  async function open(id: string) {
-    await run(async () => {
+  async function open(id: string, hit?: SearchMatch) {
+    const ok = await run(async () => {
       selected = await meetings.get(id);
       tab = 'brief';
       filter = '';
@@ -136,6 +173,9 @@
       draftTitle = undefined;
       draftDate = undefined;
     });
+    if (ok && hit?.turn && selected?.meeting.id === id &&
+        selected.meeting.revision === hit.revision &&
+        selected.meeting.transcript?.generation === hit.turn.generation) supporting(hit.turn.id);
   }
   async function edit(change: Edit) {
     if (!current) return;
@@ -193,6 +233,7 @@
     if (initialId) void open(initialId);
     else void load();
     const subscription = listen('meetings-changed', load);
+    const ready = listen('search-ready', () => indexVersion++);
     let polling = false;
     const timer = setInterval(async () => {
       if (
@@ -221,6 +262,7 @@
     return () => {
       clearInterval(timer);
       readVersion++;
+      void ready.then((f) => f());
       void subscription.then((f) => f());
     };
   });
@@ -244,14 +286,17 @@
       <label class="search-field"
         ><Icon name="search" size={17} /><input
           aria-label="Search meetings"
-          placeholder="Search titles and briefs…"
+          placeholder="Search titles, briefs and transcripts…"
           bind:value={search}
-          oninput={() => (page = 0)}
+          oninput={() => { page = 0; results = []; }}
         /></label
       >
     </div>
+    {#if searchError}<p role="alert" class="error-text">{searchError}</p>{/if}
     <div class="meeting-library">
-      {#each filtered.slice(page * pageSize, (page + 1) * pageSize) as row (row.id)}<article
+      {#each filtered.slice(page * pageSize, (page + 1) * pageSize) as row (row.id)}
+        {@const hit = matches.get(row.id)?.revision === row.revision ? matches.get(row.id) : undefined}
+        <article
           class="meeting-card"
         >
           <div class="meeting-card-heading">
@@ -276,6 +321,12 @@
           </div>
           <h2><button class="meeting-title" onclick={() => open(row.id)}>{row.title}</button></h2>
           <div class="meeting-preview">
+            {#if hit}
+              <button class="text-preview" onclick={() => open(row.id, hit)}>{hit.text}</button>
+              <button class="subtle-button" onclick={() => open(row.id, hit)}>
+                {hit.related ? 'Related · ' : ''}{hit.turn ? `${hit.speaker} · ${duration(hit.turn.start)} ↗` : 'Meeting brief ↗'}
+              </button>
+            {:else}
             <button class="text-preview" onclick={() => open(row.id)}
               >{row.preview ??
                 (row.status === 'restore_pending'
@@ -284,6 +335,7 @@
                     ? 'Processing needs attention. Open this recording for details.'
                     : 'Your transcript and meeting brief will appear here when processing finishes.')}</button
             >
+          {/if}
           </div>
           <p class="recording-meta">
             {duration(row.duration ?? 0)} · {row.speakers
@@ -300,12 +352,10 @@
         </article>
       {:else}<div class="empty">
           <Heart {recording} size={32} />
-          <h2>{search ? 'No meetings found' : 'Every conversation has a next step'}</h2>
-          <p>
-            {search
-              ? 'Try another search.'
-              : 'Import an audio or video recording to create a transcript and meeting brief.'}
-          </p>
+          <h2>{searching ? 'Searching…' : search ? 'No meetings found' : 'Every conversation has a next step'}</h2>
+          {#if !searching}
+            <p>{search ? 'Try another search.' : 'Import an audio or video recording to create a transcript and meeting brief.'}</p>
+          {/if}
         </div>{/each}
     </div>
     <Pagination bind:page bind:pageSize total={filtered.length} noun="meetings" />
@@ -775,6 +825,12 @@
     padding-top: 16px;
     font-size: 12px;
     color: var(--muted);
+  }
+  .meeting-preview .subtle-button {
+    margin-top: 8px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    text-align: left;
   }
   .meeting-preview .text-preview {
     flex: 1;

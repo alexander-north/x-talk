@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SearchSettings from './SearchSettings.svelte';
   import Mcp from "./Mcp.svelte";
   import { onMount, untrack, tick } from 'svelte';
   import { notify } from '../notifications';
@@ -294,6 +295,7 @@
             }}
           />{label}</label
         >{/each}
+      <SearchSettings />
       <Updates {snapshot} {guard} {change} />
       <h2>Diagnostics</h2>
       <p class="help">Version {snapshot.diagnostics.version} · Build {snapshot.diagnostics.build_id}</p>

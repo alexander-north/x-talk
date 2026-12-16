@@ -1,5 +1,7 @@
 //! Local read-only MCP transport. Never initialize desktop recovery from a helper.
 pub(crate) mod access;
+#[cfg(any(feature = "desktop", test))]
+pub(crate) mod desktop;
 mod history;
 mod model;
 mod query;

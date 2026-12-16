@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 let driver;let updateServer;
 const isolated = process.env.XTALK_E2E_MEETING_RECOVERY==='1' || process.env.XTALK_E2E_UPDATES==='1' || process.env.XTALK_E2E_STOP==='1' || process.env.XTALK_E2E_OFFLINE==='1';
@@ -14,6 +14,10 @@ export const config = {
   const feedback=process.env.XTALK_E2E_STOP==='1' && specs.some(file=>file.endsWith('/feedback.mjs') || file.endsWith('\\feedback.mjs'));
   const data=path.join(tmpdir(), 'x-talk', '.tmp', `e2e-${Date.now()}`);
   if(isolated) {
+   if(process.env.XTALK_E2E_OFFLINE==='1' && process.env.XTALK_TEST_MODEL_DIR){
+    const target=path.join(data,'mcp');mkdirSync(target,{recursive:true});
+    for(const name of ['model.safetensors','vocab.txt'])copyFileSync(path.join(process.env.XTALK_TEST_MODEL_DIR,name),path.join(target,name));
+   }
    const audio=path.join(data,'audio');mkdirSync(audio,{recursive:true});
    const identifier=randomUUID();
    writeFileSync(path.join(audio,`${identifier}.admission`),'{incomplete');

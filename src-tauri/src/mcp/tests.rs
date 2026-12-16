@@ -79,6 +79,53 @@ fn topic_and_phrase_search_both_current_fields_without_counting_twice() {
 }
 
 #[test]
+fn desktop_index_tracks_edits_deletions_and_paused_refreshes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let db = Connection::open(root.join("x-talk.sqlite3")).unwrap();
+    db.execute_batch(include_str!("../../migrations/001.sql"))
+        .unwrap();
+    let mut e = Entry::new("id".into(), "microphone", "Fixture".into(), None, 1., 0);
+    e.transcript = Some("winter garden".into());
+    e.original_transcript = Some("old wording".into());
+    e.transformed = Some("garden in winter".into());
+    e.transformed_revision = Some(e.transcript_revision);
+    db.execute(
+        "INSERT INTO entries(id,document) VALUES('id',?1)",
+        [serde_json::to_string(&e).unwrap()],
+    )
+    .unwrap();
+    let mut idx = history::Index::default();
+    let refresh = |index: &mut history::Index| {
+        index
+            .refresh_with(root, (true, false), |d| {
+                desktop::prepare(d, None, &|| false)
+            })
+            .unwrap()
+    };
+    assert!(refresh(&mut idx));
+    assert_eq!(idx.docs["id"].parts.len(), 2);
+    assert!(!refresh(&mut idx));
+    e.revision += 1;
+    e.transcript_revision += 1;
+    e.transcript = Some("summer garden".into());
+    db.execute(
+        "UPDATE entries SET document=?1",
+        [serde_json::to_string(&e).unwrap()],
+    )
+    .unwrap();
+    assert!(idx
+        .refresh_with(root, (true, false), |_| Err("paused"))
+        .is_err());
+    assert!(refresh(&mut idx));
+    assert_eq!(idx.docs["id"].parts.len(), 1);
+    assert_eq!(idx.docs["id"].parts[0].text, "summer garden");
+    db.execute_batch("DELETE FROM entries").unwrap();
+    assert!(refresh(&mut idx));
+    assert!(idx.docs.is_empty());
+}
+
+#[test]
 fn scoped_search_stats_paging_and_revocation() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -202,6 +249,10 @@ fn corrected_meeting_speaker_time_precision_and_long_reads() {
     .unwrap();
     let mut index = history::Index::default();
     index.refresh(root, (false, true)).unwrap();
+    let hits = desktop::matches(&index, None, "PRICING", true);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].turn["id"], "t");
+    assert_eq!(hits[0].speaker.as_deref(), Some("Sam"));
     let search = query::run(
         &mut index,
         "search_history",
@@ -271,4 +322,36 @@ fn semantic_match_without_shared_words() {
     let yes = score("adopting a kitten");
     let no = score("company website redesign");
     assert!(yes >= 0.25 && yes > no, "{yes} vs {no}");
+    let mut index = history::Index::default();
+    for (id, text) in [
+        ("a", "adopting a kitten"),
+        ("b", "company website redesign"),
+        ("c", "mountain climbing expedition"),
+    ] {
+        let mut e = Entry::new(id.into(), "microphone", "Example".into(), None, 1., 0);
+        e.transcript = Some(text.into());
+        let mut d = history::Doc::dictation(e);
+        desktop::prepare(&mut d, Some(&model), &|| false).unwrap();
+        index.docs.insert(id.into(), d);
+    }
+    let hits = desktop::matches(&index, Some(&model), "cats pets", false);
+    assert_eq!(hits.len(), 1, "kitten score {yes}, website {no}");
+    assert_eq!(hits[0].id, "a");
+    assert!(hits[0].related);
+    let damaged = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        Path::new(&dir).join("vocab.txt"),
+        damaged.path().join("vocab.txt"),
+    )
+    .unwrap();
+    std::fs::write(damaged.path().join("model.safetensors"), b"partial").unwrap();
+    assert!(model::Model::load(damaged.path()).is_none());
+    for query in [
+        "zyqvdgpxtr",
+        "submarine volcanic geology",
+        "medieval falconry gauntlets",
+        "um",
+    ] {
+        assert!(desktop::matches(&index, Some(&model), query, false).is_empty());
+    }
 }

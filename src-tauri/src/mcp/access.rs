@@ -55,6 +55,7 @@ pub fn authorize(root: &Path, hash: &str) -> Result<(bool, bool), Error> {
 #[tauri::command]
 pub async fn mcp_access(
     host: tauri::State<'_, Host>,
+    search: tauri::State<'_, super::desktop::Search>,
     action: String,
     name: String,
     dictation: bool,
@@ -64,6 +65,7 @@ pub async fn mcp_access(
     let dir = host.dir.clone();
     if action == "download" {
         model::install(&dir).await?;
+        search.wake();
     }
     tauri::async_runtime::spawn_blocking(move || {
         update_access(db, &dir, &action, &name, dictation, meeting)
