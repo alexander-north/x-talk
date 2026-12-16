@@ -537,6 +537,7 @@ pub fn run() {
             let meeting_provider: Arc<dyn crate::meetings::providers::MeetingProvider> = if crate::test_support::enabled() {
                 Arc::new(crate::test_support::TestProviders)
             } else { meeting_provider };
+            app.manage(crate::mcp::Host::new(&root));
             app.manage(AppState {
                 meeting_capture: Mutex::new(None),
                 meeting_monitor: Mutex::new(None),
@@ -696,6 +697,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            crate::mcp::access::mcp_access,
             crate::meetings::commands::meeting_play,
             crate::meetings::commands::meeting_devices,
             crate::meetings::commands::meeting_monitor,

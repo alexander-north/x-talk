@@ -241,6 +241,8 @@ pub struct Meeting {
     pub revision: u64,
     pub content_revision: u64,
     pub transcript: Option<Transcript>,
+    #[serde(default)]
+    pub me: Option<String>,
     pub brief: Brief,
     pub audio: Option<Audio>,
     #[serde(default)]
@@ -320,6 +322,7 @@ impl Meeting {
             revision: 0,
             content_revision: 0,
             transcript: None,
+            me: None,
             brief: Brief::default(),
             audio: None,
             audio_hash: None,
@@ -438,6 +441,19 @@ impl Meeting {
         }
         self.content_revision += 1;
         Ok(())
+    }
+    pub fn mark_me(&mut self, speaker: Option<String>) -> Result<()> {
+        let t = self.editable()?;
+        if let Some(id) = &speaker {
+            if !t.speaker_ids().contains(id) || t.resolve(id)? != *id {
+                return Err(AppError::input("Choose a current speaker."));
+            }
+        }
+        self.me = speaker;
+        Ok(())
+    }
+    pub fn resolved_me(&self) -> Option<String> {
+        self.transcript.as_ref()?.resolve(self.me.as_ref()?).ok()
     }
     pub fn name_speaker(&mut self, speaker: &str, name: &str) -> Result<()> {
         let t = self.editable()?;

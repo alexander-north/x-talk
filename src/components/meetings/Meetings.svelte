@@ -560,9 +560,13 @@
               <div class="speaker-name">
                 <label>Speaker name<input name="name" value={speaker.name} maxlength="200" required /></label
                 ><button disabled={busy || editingBlocked}>Save name</button>
+              <button class:chosen={selected?.me === speaker.id} type="button" aria-pressed={selected?.me === speaker.id}
+                disabled={busy || editingBlocked}
+                onclick={() => edit({kind: 'mark_me', speaker: selected?.me === speaker.id ? null : speaker.id})}
+              >{selected?.me === speaker.id ? '✓ This is me · Clear' : 'This is me'}</button>
               </div>
               <small
-                >{speaker.turn_count} turns · {speaker.word_count} words · {duration(
+                >{speaker.turn_count} {speaker.turn_count === 1 ? 'turn' : 'turns'} · {speaker.word_count} words · {duration(
                   speaker.estimated_turn_coverage_seconds,
                 )}</small
               >
@@ -680,7 +684,7 @@
         {confirmation === 'delete'
           ? 'This deletes the saved transcript, brief, speaker edits and retained audio. Your imported source file is preserved.'
           : confirmation === 'retry'
-            ? 'This may incur a provider charge. Existing results remain available until success. A successful replacement resets speaker names, merges and transcript corrections.'
+            ? 'This may incur a provider charge. Existing results remain available until success. A successful replacement resets your “This is me” selection, speaker names, merges and transcript corrections.'
             : `${name(mergeFrom)} will be merged into ${name(mergeInto)} across the entire transcript. This marks the brief out of date.`}
       </p>
       <div class="actions">
@@ -826,6 +830,7 @@
   }
   .speaker-name {
     display: flex;
+    flex-wrap: wrap;
     align-items: end;
     gap: 12px;
     margin-bottom: 14px;

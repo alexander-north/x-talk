@@ -6,7 +6,7 @@ export function vocabularyCharge(model: Pick<Model, 'provider' | 'context_field'
   if (model.provider === 'elevenlabs') return 'ElevenLabs applies a 20% surcharge when vocabulary hints are used.';
   return '';
 }
-export const settingsSections=['General','Recording','Meetings','API Keys','Providers','Transformation','Delivery and Sounds'];
+export const settingsSections=['General','Recording','Meetings','API Keys','Providers','Transformation','Delivery and Sounds','MCP'];
 export type SettingsChange=(current:Settings)=>Settings;
 export function settingsWriter(load:()=>Promise<Settings>,save:(settings:Settings)=>Promise<Settings>,updated:(settings:Settings)=>Promise<void>){
  let queue:Promise<unknown>=Promise.resolve();

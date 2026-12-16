@@ -112,7 +112,12 @@ describe('Meetings native acceptance',()=>{
   await command('stop_playback');
   }else await unavailablePlayback(()=>$('.meeting-audio button[aria-label="Play audio"]').click());
   await $('button[role="tab"]=Manage speakers').click();
-  await $('.speaker-row:first-of-type button').click();
+  const mine=$('.speaker-row:first-of-type button[aria-pressed]');
+  await mine.click();
+  await expect(mine).toHaveAttribute('aria-pressed','true');
+  await mine.click();
+  await expect(mine).toHaveAttribute('aria-pressed','false');
+  await $('.speaker-row:first-of-type .speaker-name button:not([aria-pressed])').click();
   await expect($('.toast')).toHaveText(expect.stringContaining('Saved'));
   await $('button[aria-label="Dismiss notification"]').click();
   await expect($('.toast')).not.toExist();

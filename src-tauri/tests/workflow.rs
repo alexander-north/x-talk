@@ -204,6 +204,7 @@ fn transcript_retry_preserves_old_transform_and_manual_metadata() {
     s.transcript(&retry, "new text".into(), None).unwrap();
     let saved = s.entry(&e.id).unwrap();
     assert_eq!(saved.transcript_revision, 2);
+    assert_eq!(saved.original_transcript.as_deref(), Some("original"));
     assert_eq!(saved.transformed_revision, Some(1));
     assert_eq!(saved.transformed.as_deref(), Some("cleaned"));
     assert_eq!(saved.title, "My title");

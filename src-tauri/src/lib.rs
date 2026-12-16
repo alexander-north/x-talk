@@ -9,6 +9,7 @@ pub mod cues;
 pub mod diagnostics;
 pub mod domain;
 pub mod jobs;
+pub mod mcp;
 pub mod media;
 pub mod meetings;
 pub mod providers;

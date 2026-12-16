@@ -634,6 +634,9 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
             let tx = db.transaction()?;
             ensure_not_canceled(&tx, &j.id)?;
             let mut e = read_entry(&tx, &j.entry_id)?;
+            if e.original_transcript.is_none() {
+                e.original_transcript = Some(text.clone());
+            }
             e.transcript = Some(text);
             e.transcription_ms = elapsed_ms;
             e.transcript_revision += 1;

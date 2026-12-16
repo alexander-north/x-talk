@@ -482,6 +482,8 @@ pub struct Entry {
     pub bytes: u64,
     pub transcript: Option<String>,
     pub transcript_revision: u64,
+    #[serde(default)]
+    pub original_transcript: Option<String>,
     pub transformed: Option<String>,
     pub transformed_revision: Option<u64>,
     #[serde(default)]
@@ -513,6 +515,7 @@ impl Entry {
             bytes,
             transcript: None,
             transcript_revision: 0,
+            original_transcript: None,
             transformed: None,
             transformed_revision: None,
             transcription_ms: None,

@@ -35,6 +35,37 @@ describe('Offline native acceptance',()=>{
   await expect($('[aria-label="Transformed output"]')).toHaveText(entry.transformed);
   mkdirSync('.tmp',{recursive:true});await browser.saveScreenshot('.tmp/offline-recorder.png');
  });
+ it('authorizes a local MCP client, reads synthetic text and revokes access', async()=>{
+  await $('button[aria-label="Settings"]').click();
+  await $('button=MCP').click();
+  await $('input[placeholder="My local assistant"]').setValue('Offline client');
+  await $('.choices label:first-child input').click();
+  await browser.saveScreenshot('.tmp/mcp-settings.png');
+  await $('button=Grant read access').click();
+  const config=$('textarea[aria-label="Private MCP configuration"]');
+  await config.waitForExist();
+  const {command:exe,args,env}=JSON.parse(await config.getValue()).mcpServers['x-talk'];
+  const requests=[
+    ['initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'test',version:'1'}}],
+    ['tools/list',{}],
+    ['tools/call',{name:'search_history',arguments:{phrase:'raw'}}],
+    ['tools/call',{name:'read_history',arguments:{id:entry.id,revision:entry.revision,field:'original'}}],
+    ['tools/call',{name:'history_stats',arguments:{phrase:'raw'}}],
+  ];
+  const input=requests.map(([method,params],id)=>JSON.stringify({jsonrpc:'2.0',method,params,id})).join('\n')+'\n';
+  const run=()=>execFileSync(exe,args,{env:{...process.env,...env},encoding:'utf8',timeout:30000,input})
+    .trim().split('\n').map(line=>JSON.parse(line).result);
+  const [,list,search,read,stats]=run();
+  if(list.tools.length!==3 || search.structuredContent?.results[0]?.id!==entry.id ||
+     read.structuredContent?.parts[0]?.text!==entry.transcript ||
+     stats.structuredContent?.total.occurrences!==1)throw Error('MCP results did not match imported text');
+  await $('button=Done').click();
+  await $('button=Revoke').click();
+  await $('button=Revoke').waitForExist({reverse:true});
+  if(!run().slice(2).every(result=>result.isError))throw Error('Revoked MCP token still worked');
+  await $('button=General').click();
+  await $('button[aria-label="Recorder"]').click();
+ });
  it('stages dictation retention and rejects a direct change through general settings',async()=>{
   const initial=(await command('state')).settings;
   const blocked=await browser.execute(async settings=>{

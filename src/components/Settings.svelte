@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Mcp from "./Mcp.svelte";
   import { onMount, untrack, tick } from 'svelte';
   import { notify } from '../notifications';
   import { isMac } from '../platform';
@@ -319,6 +320,8 @@
           {snapshot.diagnostics.dropped_events} diagnostic events could not be written.
         </p>{/if}
       <RetentionControl value={settings.keep_audio} saved={refresh} />
+    {:else if section === 'MCP'}
+      <Mcp />
     {:else if section === 'Meetings'}
       <label
         >Transcription provider<select aria-label="Meeting transcription provider"
