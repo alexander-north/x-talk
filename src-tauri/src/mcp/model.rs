@@ -76,6 +76,11 @@ impl Model {
             .collect();
         Some(Self { vocab, weights })
     }
+    // A string composed solely of unknown fragments can have a plausible but
+    // arbitrary vector. Keep literal lookup available for these identifiers.
+    pub fn recognizes(&self, words: &[String]) -> bool {
+        words.iter().any(|word| self.vocab.contains_key(word))
+    }
     pub fn encode(&self, words: &[String]) -> Vector {
         let mut out = [0.; 256];
         for word in words {

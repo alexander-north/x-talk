@@ -76,7 +76,7 @@ One OpenRouter key covers dictation (GPT Transcribe, Whisper, or ElevenLabs Scri
 
 In **Settings → MCP**, name a trusted client, choose Dictations and/or Meetings and select **Grant read access**. Copy the one-time JSON into your client's local stdio MCP settings. For clients with separate fields, use the generated command, arguments and environment. Keep the token private. Leave x-talk running in the tray. **Revoke** stops new reads. Clients can retain results and forward them to a hosted model.
 
-Try “Find my five longest dictations from last week” or “How often did I say ‘um’ per thousand words?” Download the optional English search model there for offline topic matching. In **Manage speakers**, choose **This is me** for personal meeting searches. Text access includes saved originals even after edits. From this version onward, x-talk keeps the first successful transcription it receives per dictation until you delete the entry or clear dictations.
+Try “Find my five longest dictations from last week” or “How often did I say ‘um’ per thousand words?” Search checks both your dictation transcript and its current cleaned output. Each recording appears once. Ask for the transcript alone to verify what was said. The optional English model adds offline topic matching. In **Manage speakers**, choose **This is me** for personal meeting searches. Text access includes saved originals even after edits. From this version onward, x-talk keeps the first successful transcription it receives per dictation until you delete the entry or clear dictations.
 
 ## Found something weird?
 

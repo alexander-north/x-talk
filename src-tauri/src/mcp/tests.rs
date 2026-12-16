@@ -4,6 +4,81 @@ use crate::meetings::domain::*;
 use rusqlite::Connection;
 
 #[test]
+fn semantic_candidates_survive_partial_keyword_matches_in_stable_order() {
+    use ranking::{merge, Hit};
+    let mut hits: Vec<_> = (0..8)
+        .map(|i| Hit {
+            id: i.to_string(),
+            date: None,
+            length: 9,
+            evidence: (1. - i as f32 * 0.01, 0, 0),
+            semantic: match i {
+                6 | 7 => Some((0.6, 1, 80)),
+                _ => None,
+            },
+        })
+        .collect();
+    merge(&mut hits);
+    let ids: Vec<_> = hits.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, ["0", "1", "2", "6", "7", "3", "4", "5"]);
+    assert_eq!(hits[3].evidence, (0.6, 1, 80));
+}
+
+#[test]
+fn topic_and_phrase_search_both_current_fields_without_counting_twice() {
+    let mut e = Entry::new("sample".into(), "microphone", "title".into(), None, 12., 5);
+    e.transcript = Some("company site and um".into());
+    e.transcript_revision = 1;
+    e.transformed = Some("Business website for the company".into());
+    e.transformed_revision = Some(1);
+    let mut index = history::Index::default();
+    index.docs.insert(e.id.clone(), history::Doc::dictation(e));
+    let mut search = |args: Value| query::run(&mut index, "search_history", &args).unwrap();
+    let concise = search(json!({"topic":"business website"}));
+    assert_eq!(
+        search(json!({"topic":"that thing I dictated about the business website"})),
+        concise
+    );
+    assert_eq!(concise["matches"], 1);
+    assert_eq!(concise["results"][0]["match"]["field"], "transformed");
+    assert_eq!(concise["results"][0]["words"], 4);
+    assert_eq!(search(json!({"phrase":"company"}))["matches"], 1);
+    assert_eq!(
+        search(json!({"phrase":"company"}))["results"][0]["match"]["field"],
+        "transcript"
+    );
+    assert_eq!(search(json!({"phrase":"business website"}))["matches"], 1);
+    assert_eq!(search(json!({"phrase":"um business"}))["matches"], 0);
+    assert_eq!(
+        search(json!({"topic":"website","filter":{"field":"transcript"}}))["matches"],
+        0
+    );
+    assert_eq!(
+        search(json!({"topic":"website","filter":{"min_words":5}}))["matches"],
+        0
+    );
+    assert_eq!(
+        search(json!({"topic":"website","filter":{"field":"transformed","min_words":5}}))
+            ["matches"],
+        1
+    );
+    assert_eq!(
+        query::run(&mut index, "history_stats", &json!({"phrase":"company"})).unwrap()["total"]
+            ["occurrences"],
+        1
+    );
+    assert_eq!(
+        query::run(
+            &mut index,
+            "read_history",
+            &json!({"id":"sample","revision":1})
+        )
+        .unwrap()["parts"][0]["text"],
+        "company site and um"
+    );
+}
+
+#[test]
 fn scoped_search_stats_paging_and_revocation() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -183,6 +258,7 @@ async fn download_and_verify_model() {
 fn semantic_match_without_shared_words() {
     let dir = std::env::var_os("XTALK_TEST_MODEL_DIR").unwrap();
     let model = model::Model::load(Path::new(&dir)).unwrap();
+    assert!(!ranking::Topic::new(history::words("zyqvdgpxtr"), Some(&model)).enabled());
     let query = model.encode(&history::words("cats pets"));
     let score = |s: &str| {
         model

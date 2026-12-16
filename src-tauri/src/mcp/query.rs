@@ -1,6 +1,7 @@
 use super::{
     digest,
     history::{words, Doc, Index, Part},
+    ranking::{self, Candidates, Hit, Topic},
     Error,
 };
 use chrono::{DateTime, FixedOffset, NaiveDate};
@@ -70,8 +71,9 @@ impl Filter {
         }
         true
     }
-    fn accepts(&self, p: &Part) -> bool {
-        p.field == self.field.as_deref().unwrap_or("transcript")
+    fn accepts(&self, p: &Part, combined: bool) -> bool {
+        (p.field == self.field.as_deref().unwrap_or("transcript")
+            || (combined && p.field == "transformed"))
             && (!self.me || p.me)
             && self.speaker.as_ref().is_none_or(|s| {
                 p.speaker
@@ -183,20 +185,25 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
     {
         return Err("Use 1–40 words per query");
     }
-    let vector = index
-        .model
-        .as_ref()
-        .filter(|_| !topic.is_empty())
-        .map(|m| (m, m.encode(&topic)));
+    let topic = Topic::new(topic, index.model.as_ref());
+    let combined = !stats && f.field.is_none();
     let mut hits = vec![];
     let mut counts = Counts::default();
     let mut months = BTreeMap::<String, Counts>::new();
     let mut unavailable = 0;
     for d in index.docs.values_mut().filter(|d| f.matches(d)) {
-        let (mut length, mut occurrences, mut best) = (0, 0, None);
-        let mut score = 0.;
-        for (i, p) in d.parts.iter_mut().enumerate().filter(|(_, p)| f.accepts(p)) {
-            length += p.tokens.len();
+        let (mut length, mut occurrences) = (0, 0);
+        let mut best = Candidates::default();
+        for (i, p) in d
+            .parts
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, p)| f.accepts(p, combined))
+        {
+            // Length describes the record once. A rewrite never adds to its source length.
+            if !combined || p.field != "transformed" || length == 0 {
+                length += p.tokens.len();
+            }
             let mut first = None;
             if !exact.is_empty() {
                 for (j, w) in p.tokens.windows(exact.len()).enumerate() {
@@ -212,11 +219,7 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
             if stats {
                 continue;
             }
-            let (rank, word) = p.rank(&topic, vector.as_ref().map(|(m, v)| (*m, v)));
-            if rank > score {
-                score = rank;
-                best = Some((i, first.unwrap_or(word)))
-            }
+            topic.consider(p, i, first, &mut best);
         }
         if length == 0 {
             unavailable += 1;
@@ -240,7 +243,7 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
                 })
                 .unwrap_or_else(|| "unknown".into());
             months.entry(month).or_default().add(length, occurrences);
-        } else if let Some((i, word)) = best {
+        } else if let Some((score, i, word)) = best.winner() {
             let time = if f.added {
                 Some(&d.added)
             } else {
@@ -251,7 +254,13 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
                     .map(|t| t.to_utc().to_rfc3339())
                     .unwrap_or_else(|_| s.clone())
             });
-            hits.push((score, length, key, d.id.clone(), i, word));
+            hits.push(Hit {
+                id: d.id.clone(),
+                length,
+                date: key,
+                evidence: (score, i, word),
+                semantic: best.semantic,
+            });
         }
     }
     if stats {
@@ -260,22 +269,25 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
     let order = args["sort"].as_str().unwrap_or("relevance");
     hits.sort_by(|a, b| {
         match order {
-            "longest" => b.1.cmp(&a.1),
-            "duration" => index.docs[&b.3]
+            "longest" => b.length.cmp(&a.length),
+            "duration" => index.docs[&b.id]
                 .duration
                 .unwrap_or_default()
-                .total_cmp(&index.docs[&a.3].duration.unwrap_or_default()),
-            "oldest" => a.2.cmp(&b.2),
-            "newest" => b.2.cmp(&a.2),
-            _ => b.0.total_cmp(&a.0),
+                .total_cmp(&index.docs[&a.id].duration.unwrap_or_default()),
+            "oldest" => a.date.cmp(&b.date),
+            "newest" => b.date.cmp(&a.date),
+            _ => b.evidence.0.total_cmp(&a.evidence.0),
         }
-        .then_with(|| b.2.cmp(&a.2))
-        .then_with(|| a.3.cmp(&b.3))
+        .then_with(|| b.date.cmp(&a.date))
+        .then_with(|| a.id.cmp(&b.id))
     });
+    if order == "relevance" && topic.enabled() {
+        ranking::merge(&mut hits);
+    }
     let mut key = args.clone();
     key.as_object_mut().unwrap().remove("cursor");
     let signature = digest(
-        serde_json::to_string(&(key, index.model.is_some(), index.revisions()))
+        serde_json::to_string(&(key, topic.enabled(), index.revisions()))
             .unwrap()
             .as_bytes(),
     );
@@ -293,16 +305,17 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
         .iter()
         .skip(offset)
         .take(limit)
-        .map(|(_, length, _, id, i, word)| {
-            let d = &index.docs[id];
-            let p = &d.parts[*i];
+        .map(|hit| {
+            let (_, i, word) = hit.evidence;
+            let d = &index.docs[&hit.id];
+            let p = &d.parts[i];
             let mut meta = d.meta();
-            meta["words"] = json!(length);
-            meta["match"] = evidence(p, excerpt(&p.text, *word));
+            meta["words"] = json!(hit.length);
+            meta["match"] = evidence(p, excerpt(&p.text, word));
             meta
         })
         .collect::<Vec<_>>();
     Ok(
-        json!({"results":items,"matches":hits.len(),"mode":if topic.is_empty(){"exact"}else if vector.is_some(){"hybrid"}else{"keyword_only"},"next_cursor":(offset+limit<hits.len()).then(||format!("{}:{signature}",offset+limit))}),
+        json!({"results":items,"matches":hits.len(),"mode":if topic.terms.is_empty(){"exact"}else if topic.enabled(){"hybrid"}else{"keyword_only"},"next_cursor":(offset+limit<hits.len()).then(||format!("{}:{signature}",offset+limit))}),
     )
 }

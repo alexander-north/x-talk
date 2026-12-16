@@ -37,33 +37,6 @@ impl Part {
             vectors: vec![],
         }
     }
-    pub fn rank(&mut self, query: &[String], semantic: Option<(&Model, &Vector)>) -> (f32, usize) {
-        if query.is_empty() {
-            return (1., 0);
-        }
-        let mut best = (0., 0);
-        for (i, chunk) in self.tokens.chunks(80).enumerate() {
-            let literal =
-                query.iter().filter(|q| chunk.contains(q)).count() as f32 / query.len() as f32;
-            let similarity = if let Some((model, vector)) = semantic {
-                if self.vectors.len() <= i {
-                    self.vectors.push(model.encode(chunk))
-                }
-                self.vectors[i]
-                    .iter()
-                    .zip(vector)
-                    .map(|(a, b)| a * b)
-                    .sum::<f32>()
-            } else {
-                0.
-            };
-            let score = literal + if similarity >= 0.25 { similarity } else { 0. };
-            if score > best.0 {
-                best = (score, i * 80)
-            }
-        }
-        best
-    }
 }
 pub struct Doc {
     pub id: String,
@@ -79,7 +52,7 @@ impl Doc {
     pub fn meta(&self) -> Value {
         json!({"id":self.id,"revision":self.revision,"kind":self.kind,"date":self.date,"added":self.added,"source":self.source,"duration_seconds":self.duration})
     }
-    fn dictation(e: Entry) -> Self {
+    pub(super) fn dictation(e: Entry) -> Self {
         let mut parts = vec![];
         if let Some(t) = e.transcript {
             parts.push(Part::new("transcript", t))
