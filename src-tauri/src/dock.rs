@@ -1,4 +1,4 @@
-//! What the macOS Dock tile badge shows: recording, then processing, then a brief
+//! What the macOS Dock and Windows hearts show: recording, then processing, then a brief
 //! confirmation once the queue finishes successfully. Pure state; `app.rs` applies it.
 use std::time::Duration;
 
