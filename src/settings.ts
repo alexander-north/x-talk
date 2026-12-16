@@ -9,7 +9,7 @@ export function vocabularyCharge(model: Pick<Model, 'provider' | 'context_field'
 export const realtimeProviders=['elevenlabs','openrouter'];
 // Mirrors OPENROUTER_REALTIME in the native domain; the first is the default.
 export const openrouterRealtimeModels=[{id:'elevenlabs/scribe-v2-realtime',label:'Scribe v2 Realtime'},{id:'elevenlabs/scribe-v3-live',label:'Scribe v3 Live'}];
-export const settingsSections=['General','Recording','Meetings','API Keys','Providers','Transformation','Delivery and Sounds'];
+export const settingsSections=['General','Recording','Meetings','API Keys','Providers','Transformation','Delivery and Sounds','MCP'];
 export type SettingsChange=(current:Settings)=>Settings;
 export function settingsWriter(load:()=>Promise<Settings>,save:(settings:Settings)=>Promise<Settings>,updated:(settings:Settings)=>Promise<void>){
  let queue:Promise<unknown>=Promise.resolve();

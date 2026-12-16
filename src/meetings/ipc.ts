@@ -12,10 +12,11 @@ export interface BriefContent {title:string;summary:string;summary_segment_ids:s
 export interface Speaker {id:string;name:string;turn_count:number;word_count:number;estimated_turn_coverage_seconds:number}
 export interface Turn {id:string;speaker_id:string;start:number;end:number;text:string;original_text:string;original_speaker_id:string;text_changed:boolean;speaker_changed:boolean;correction:{text:string|null;speaker:string|null};original_words:{text:string;start:number|null;end:number|null;confidence:number|null}[]}
 export interface Meeting {meeting_date:MeetingDate|null;id:string;title:string;added_at:string;call_at:string;duration_seconds:number|null;source:'audio'|'video'|'recording';filename:string|null;audio_available:boolean;capture_warning:string|null;revision:number;content_revision:number;transcription_status:Stage;transcript:{generation:string;provider:string;model:string|null;speakers:Speaker[];turns:Turn[]}|null;brief:{status:Stage;stale:boolean;content:BriefContent|null;error:string|null;provider:string;model:string;actual_model:string|null}}
-export interface View {restore_title:string|null;meeting:Meeting;error:string|null;merges:number;replacement:boolean}
+export interface View {me:string|null;restore_title:string|null;meeting:Meeting;error:string|null;merges:number;replacement:boolean}
 export interface ImportPreview {token:string;filename:string;inspection:{duration:number;audio_streams:number;video:boolean;channels:number}}
-export type Edit={kind:'metadata';title?:string;call_at?:string}|{kind:'correct';turn:string;correction:{text:string|null;speaker:string|null}|null;speaker_name?:string;name_target?:string}|{kind:'name';speaker:string;name:string}|{kind:'merge';from:string;into:string}|{kind:'undo_merge'}|{kind:'retry';transcription:boolean};
+export type Edit={kind:'mark_me';speaker:string|null}|{kind:'metadata';title?:string;call_at?:string}|{kind:'correct';turn:string;correction:{text:string|null;speaker:string|null}|null;speaker_name?:string;name_target?:string}|{kind:'name';speaker:string;name:string}|{kind:'merge';from:string;into:string}|{kind:'undo_merge'}|{kind:'retry';transcription:boolean};
 export const meetings={
+ search:(query:string)=>invoke<import('../types').SearchMatch[]>('meeting_search',{query}),
  play:(id:string,start=0,paused=false)=>invoke<void>('meeting_play',{id,start,paused}),
  devices:()=>invoke<{microphones:{id:string;name:string}[];outputs:{id:string;name:string}[]}>('meeting_devices'),
  monitor:(options:CaptureOptions|null)=>invoke<MonitorStatus>('meeting_monitor',{options}),

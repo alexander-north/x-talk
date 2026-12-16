@@ -32,6 +32,15 @@ describe('Meetings native acceptance',()=>{
   await browser.waitUntil(async()=>{const rows=await command('meetings_list');id=rows[0]?.id;if(!id)return false;view=await command('meeting_get',{id});return view.meeting.transcription_status==='complete';},{timeout:60000});
   if(view.meeting.meeting_date?.value!=='2026-10-19')throw Error('Import date gained an invented time or was lost');
   if(view.meeting.source!=='video'||!view.meeting.audio_available)throw Error('Video import lost audio provenance');
+  const search=$('input[aria-label="Search meetings"]');
+  await search.setValue('will send it');
+  const match=$('.meeting-preview .subtle-button');
+  await expect(match).toHaveText(expect.stringContaining('Speaker B'));
+  await browser.saveScreenshot('.tmp/meeting-library-match.png');
+  await match.click();
+  await expect($('#turn-seg_2')).toHaveText(expect.stringContaining('will send it'));
+  await $('.back-to-meetings').click();
+  await $('input[aria-label="Search meetings"]').clearValue();
   await $('button=Open recording ↗').click();
   await expect($('.meeting-summary')).toHaveText('The speakers agreed to send an updated proposal tomorrow.');
  });
@@ -112,7 +121,12 @@ describe('Meetings native acceptance',()=>{
   await command('stop_playback');
   }else await unavailablePlayback(()=>$('.meeting-audio button[aria-label="Play audio"]').click());
   await $('button[role="tab"]=Manage speakers').click();
-  await $('.speaker-row:first-of-type button').click();
+  const mine=$('.speaker-row:first-of-type button[aria-pressed]');
+  await mine.click();
+  await expect(mine).toHaveAttribute('aria-pressed','true');
+  await mine.click();
+  await expect(mine).toHaveAttribute('aria-pressed','false');
+  await $('.speaker-row:first-of-type .speaker-name button:not([aria-pressed])').click();
   await expect($('.toast')).toHaveText(expect.stringContaining('Saved'));
   await $('button[aria-label="Dismiss notification"]').click();
   await expect($('.toast')).not.toExist();
@@ -266,6 +280,9 @@ describe('Meetings native acceptance',()=>{
   await $('input[aria-label="Search meetings"]').setValue('Page fixture');
   await $('select[aria-label="Meetings per page"]').selectByAttribute('value','25');
   await browser.waitUntil(async()=>await browser.execute(()=>document.querySelectorAll('.meeting-card').length)===25);
+  // Twenty-five rendered cards alone do not establish that the final import is visible.
+  await expect($('.pagination')).toHaveText(expect.stringContaining('1–25 of 26'));
+  await expect($('button[aria-label="Next meetings page"]')).toBeEnabled();
   await $('button[aria-label="Next meetings page"]').click();
   await expect($('.pagination')).toHaveText(expect.stringContaining('26–26 of 26'));
   const rows=(await command('meetings_list')).filter(r=>r.title.startsWith('Page fixture'));

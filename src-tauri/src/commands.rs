@@ -452,9 +452,31 @@ pub async fn retry(app: tauri::AppHandle, id: String, revision: u64, kind: Strin
     })
     .await
 }
+#[derive(serde::Serialize)]
+pub struct LibraryPage {
+    #[serde(flatten)]
+    page: RecordingPage,
+    related: Vec<crate::mcp::desktop::Match>,
+}
 #[tauri::command]
-pub async fn recordings(app: tauri::AppHandle, query: RecordingQuery) -> Result<RecordingPage> {
-    blocking(move || app.state::<AppState>().store.recordings(query)).await
+pub async fn recordings(app: tauri::AppHandle, query: RecordingQuery) -> Result<LibraryPage> {
+    blocking(move || {
+        let mut related = app
+            .state::<crate::mcp::desktop::Search>()
+            .related(&query.search);
+        let keys = related.iter().map(|h| (h.id.clone(), h.revision)).collect();
+        let page = app
+            .state::<AppState>()
+            .store
+            .recordings_with_related(query, keys)?;
+        related.retain(|h| {
+            page.entries
+                .iter()
+                .any(|e| e.id == h.id && e.revision == h.revision)
+        });
+        Ok(LibraryPage { page, related })
+    })
+    .await
 }
 #[tauri::command]
 pub async fn edit_recording(

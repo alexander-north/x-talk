@@ -33,4 +33,10 @@ export function moveColumn(columns:Column[],key:string,direction:number):Column[
 }
 
 export function wordCount(text:string|null){return text?.trim().split(/\s+/u).filter(Boolean).length??0;}
+export function searchPreview(text:string, query:string){
+ const at=query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
+ if(at<0)return preview(text);
+ const start=Math.max(0,at-48);
+ return (start?'…':'')+preview(text.slice(start).replace(/\s+/gu,' '));
+}
 export function preview(text:string){const lines=text.split(/\r?\n/u);const short=lines.slice(0,3).join("\n");return short.length>260?short.slice(0,257).trimEnd()+"…":lines.length>3?short+"…":short;}
