@@ -1,3 +1,8 @@
+# Dictation progress on Windows
+
+- After you stop recording, a blue spinner appears on the taskbar and system tray hearts while x-talk processes your dictation. When processing finishes successfully, a green check mark appears for three seconds.
+- You can also follow imports and retries this way. Starting another recording brings back the orange heart immediately.
+
 # Real-time recording through OpenRouter
 
 - **Stream dictation with your OpenRouter key.** Choose OpenRouter under Settings → Providers, set Recording transcription to Real-time, and pick Scribe v2 Realtime or Scribe v3 Live. You get the same live preview as with ElevenLabs.
