@@ -43,4 +43,4 @@ Topic matches are suggestions. Use a phrase for required consecutive whole words
 - **History changed** — Repeat the search for a current revision and restart pagination.
 - **Missing meetings** — Check the grant, meeting dates, selected speaker and transcript availability. Search the brief explicitly for generated summaries.
 
-The optional model is [Potion Base 8M by minishlab](https://huggingface.co/minishlab/potion-base-8M/tree/bf8b056651a2c21b8d2565580b8569da283cab23). x-talk verifies the downloaded files before use. No model download is required to grant access.
+The optional model is [Potion Base 8M by minishlab](https://huggingface.co/minishlab/potion-base-8M/tree/bf8b056651a2c21b8d2565580b8569da283cab23). The [pinned model card](https://huggingface.co/minishlab/potion-base-8M/blob/bf8b056651a2c21b8d2565580b8569da283cab23/README.md) specifies the MIT License. See [NOTICE](../NOTICE) for the terms. x-talk verifies the downloaded files before use. No model download is required to grant access.
