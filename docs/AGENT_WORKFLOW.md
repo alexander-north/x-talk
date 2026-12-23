@@ -190,6 +190,14 @@ The [Windows workflow](../.github/workflows/windows.yml) separates media compila
 - Keep screenshots and logs scoped to synthetic test data. Record the run URL and tested commit, not raw API responses containing credentials.
 - For documentation-only changes on top of a fully verified revision, check the docs and confirm the application diff is empty. Local application rebuilds are unnecessary, but the main-branch ruleset still requires hosted PR checks. Do not use a CI skip marker with required checks; it leaves the pull request blocked.
 
+## Website and screenshots
+
+`site/` holds the landing page and guide as plain HTML and CSS, with no build step, external fonts, scripts or tracking. Preview it with `python -m http.server 8123 --directory site`. The [Website workflow](../.github/workflows/pages.yml) publishes it from main to GitHub Pages; the repository's Pages source must be GitHub Actions. README reuses the images in `site/images/`.
+
+[AGENTS.md](../AGENTS.md) says when to update these pages. Describe only released features. Keep the wording exact about what is local: history and keys are, transcription is not.
+
+Take screenshots from the acceptance build with an isolated `XTALK_TEST_DATA_DIR` and invented data, in light and dark. Show the shipped shortcuts, not the acceptance build's test shortcuts, and never show real device names, keys or history.
+
 ## Finish and hand off
 
 Review the final diff and list exactly what changed, what passed, and what remains untested. Distinguish offline tests, real hardware acceptance, live provider checks, and installer tests. Overall owner acceptance is not a claim that every device/provider/upgrade combination was measured.
