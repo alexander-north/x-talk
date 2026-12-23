@@ -1,76 +1,67 @@
 # x-talk
 
-For when the thought is there, but typing it all out... isn't happening.
+**Say it, then paste it.** A free, open-source dictation app for Windows and Mac.
 
-x-talk is a small dictation app for Windows and Mac. Hit a shortcut, say what's on your mind, and paste the text wherever you need it. Want a little cleanup first? An optional AI pass can tidy up the rambling. Or leave it in. Your call.
+For when the thought is there, but typing it all out... isn't happening. Press a shortcut, say what's on your mind, and press it again. Your words are on the clipboard, ready to paste.
 
-I built this because I wanted a record button, my words, and a little help making them readable. That's pretty much it!
+[**Download**](https://github.com/alexander-north/x-talk/releases/latest) · [**Website**](https://alexander-north.github.io/x-talk/) · [**Guide with screenshots**](https://alexander-north.github.io/x-talk/guide/)
 
-**Windows x64 · macOS 14.2+ on Apple Silicon (new) · English speech · Open source**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/images/recorder-dark.webp">
+  <img src="site/images/recorder-light.webp" width="820" alt="The x-talk recorder: a glowing orange microphone button above a card with the cleaned-up text of a short dictation">
+</picture>
 
-[Download](https://github.com/alexander-north/x-talk/releases) · [Report a bug](https://github.com/alexander-north/x-talk/issues) · [Contribute](CONTRIBUTING.md)
+Windows x64 · macOS 14.2+ on Apple Silicon (new) · English speech
 
-![x-talk recorder in dark mode with a glowing microphone and transcript cards](docs/images/recorder.png)
+## Why you might like it
 
-*Dark theme shown with custom shortcuts.*
+- **It's one shortcut.** Press it from any app, talk, press it again, paste. A sound tells you when the text is ready.
+- **It can tidy up after you.** Optional AI cleanup takes out the ums, repeats and changes of mind. The app keeps both versions.
+- **Your history stays on your computer.** There's no x-talk account, server or analytics. Audio goes only to the transcription provider you choose.
+- **There's no subscription.** Bring your own API key and pay the provider for what you use.
+- **It takes meeting notes.** Record your microphone and system audio, or import a file. You get a transcript with speaker names, and a brief with decisions, action items and timestamps.
+- **It stays out of the way.** The Windows installer is about 7 MB. x-talk waits in the tray or menu bar, has a compact mode, and comes in light and dark.
 
-## Give it a try
+> **You say:** okay so um quick note for the team, the welcome guide is basically done, I just need to, no wait, I still need two screenshots, and then I'd like, like, one person to read it before Friday
+>
+> **You paste:** Quick note for the team: the welcome guide is nearly done. I still need two screenshots, and I'd like one person to read it before Friday.
 
-You'll need an API key from a supported provider. There's no x-talk account or app subscription; you pay your providers for what you use.
+*An invented example, with cleanup on.*
 
-1. Grab the download for your computer from [Releases](https://github.com/alexander-north/x-talk/releases):
-   - **Windows:** `x-talk_<version>_x64-setup.exe`. Install it; the installer can add Microsoft WebView2 if needed.
-   - **Mac (Apple Silicon, macOS 14.2 or later):** `x-talk_<version>_aarch64.dmg`. Open it and drag x-talk into **Applications**. The first launch needs one extra approval, described below.
-2. Open **Settings → API Keys**, add your key, then pick a transcription provider and model in **Providers**.
-3. Press **Ctrl+Alt+Space** (on a Mac, **Control+Option+Space**), talk, and press it again to stop. The microphone button works too.
-4. Paste! With automatic copying enabled, your transcript goes straight to the clipboard. You can also copy it from the app. On Windows, **Paste automatically at cursor** in **Delivery and Sounds** can paste it for you; it is off by default.
+## Get started
 
-For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**. With automatic copying on, a completion sound confirms each successful copy. A failed copy plays the error sound instead. If the clipboard is busy, use the Copy button in the warning to copy the saved result without another provider request.
+1. **Install it.** From the [latest release](https://github.com/alexander-north/x-talk/releases/latest), get the `x64-setup.exe` file for Windows or the `aarch64.dmg` file for Mac.
+2. **Add a key.** Open **Settings → API Keys**. If you're not sure which provider to use, start with OpenAI: it's already selected, and one key covers dictation and cleanup.
+3. **Talk.** Press **Ctrl+Alt+Space** (**Control+Option+Space** on a Mac), speak, and press it again.
+4. **Paste.** Your transcript is on the clipboard. On Windows, **Settings → Delivery and Sounds → Paste automatically at cursor** can do this step for you.
 
-**Ctrl+Alt+Escape** (**Control+Option+Escape** on a Mac) cancels. Canceling a recording discards it; canceling processing keeps saved audio and text. Requests already sent to a provider may still incur charges.
+For cleanup, turn on **Settings → Transformation**. Meetings need an AssemblyAI key and an OpenAI key. The [guide](https://alexander-north.github.io/x-talk/guide/) covers these, live preview, shortcuts and troubleshooting.
 
-<details>
-<summary>A few things to know before installing</summary>
+**Expect a security warning the first time.** The Windows installer isn't publisher-signed, and the Mac app isn't notarized by Apple. Download only from this project's Releases page, and leave SmartScreen and Gatekeeper on. The guide shows [how to open it safely](https://alexander-north.github.io/x-talk/guide/#install).
 
-The Windows installer isn't publisher-signed yet, so you may see an unknown-publisher or SmartScreen warning. Updater signatures are separate. Don't disable Windows security protections.
+Mac support is new and has been checked on one Mac. Bluetooth headsets, switching devices during a meeting, imports and in-app updates still need testing there. Windows is tested on Windows 10; Windows 11 hasn't had its own hardware test.
 
-Tested on Windows 10 Pro x64; Windows 11 hasn't had a separate hardware acceptance pass.
-
-**Mac support is new.** On one Apple Silicon Mac, we checked dictation, meeting recording with system audio, playback, shortcuts, sounds, the menu bar, the Dock, Quit and start at login. Bluetooth headsets, switching devices during a meeting, imports and in-app updates still need hands-on testing. Please [report](https://github.com/alexander-north/x-talk/issues) any problems. Intel Macs aren't supported.
-
-The Mac app isn't signed with an Apple Developer ID or notarized, so macOS blocks the first launch. To open it:
-
-1. Open x-talk from **Applications**. macOS says it can't verify the app; close the message with **Done** (or **Cancel**), not Move to Trash.
-2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the x-talk message.
-3. In the dialog that follows, click **Open Anyway** (on macOS 14, **Open**) and confirm with your password or Touch ID if asked. Later launches open normally.
-
-Only do this for a download from this project's Releases page, and check it against `SHA256SUMS.txt` first. Don't turn off Gatekeeper or other macOS security protections.
-
-On a Mac, x-talk asks for **Microphone** access on first use, including when previewing meeting levels. After you grant access, the preview resumes. If you pressed Record before granting access, press it again to start. Previewing or recording system audio can also trigger a **system audio recording** prompt. If you declined, turn access back on in **System Settings → Privacy & Security** (Microphone, or Screen & System Audio Recording on macOS 15 and later) and restart x-talk. Because the app is only ad-hoc signed, macOS may ask again for these permissions, and for Keychain access to your saved keys, after an update.
-
-</details>
-
-## A few nice things
-
-- **Less retyping.** Import existing audio by choosing it or dropping it on the recorder, or find an earlier recording to play, edit, export, or retry.
-- **Words as you go.** ElevenLabs has an optional real-time mode with a live preview. Imports and retries use batch transcription.
-- **Meetings.** Record microphone and system audio, or import audio/video. AssemblyAI creates a speaker-labelled transcript and OpenAI Luna writes the brief. Rename or merge speakers, correct turns, and copy the brief as readable text or the complete meeting as JSON. Video imports retain only extracted audio. Meeting audio defaults to the latest 50 recordings; text stays until you delete it.
-- **A little room on your screen.** Compact mode keeps just the recording controls. Pick a light, dark, or system theme, and adjust sounds and shortcuts to suit you.
-
-Closing the window keeps x-talk in the tray (the menu bar on a Mac). Use **Quit** to exit, or change that behavior in **Settings → General**. Updates live there too. Versions before 1.5 need one manual upgrade; in-app downloads require public GitHub releases.
-
-If x-talk detects no microphone signal for about five seconds, it warns you in the app and tray and plays one short sound. Recording continues and the warning clears when sound returns. Headphones help keep the start and warning sounds out of your recording. **Delivery and Sounds** controls both cues.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/images/brief-dark.webp">
+  <img src="site/images/brief-light.webp" width="620" alt="A meeting brief titled Spring planting plan, with a summary, topics and timestamps under an audio player">
+</picture>
 
 ## Your keys, your data
 
-**Transcription:** OpenAI, ElevenLabs, AssemblyAI, Deepgram, or OpenRouter. **Cleanup:** OpenAI, Anthropic, or OpenRouter. OpenAI, ElevenLabs, and the AssemblyAI/Luna meeting workflow have had live integration checks; other adapters still need live acceptance.
+x-talk runs on your computer, but it isn't an offline transcriber. The providers you choose do the transcription and cleanup, and their prices, privacy and retention rules apply.
 
-One OpenRouter key covers dictation (GPT Transcribe, Whisper, or ElevenLabs Scribe v2) and cleanup (GPT Luna or Sol), with uploads limited to 25 MB. It can also stream real-time recordings through OpenRouter's alpha Scribe relay (up to 29 minutes each, without vocabulary hints). Meetings don't use OpenRouter.
+| | |
+|---|---|
+| **Transcription** | OpenAI, ElevenLabs, AssemblyAI, Deepgram or OpenRouter |
+| **Cleanup** | OpenAI, Anthropic or OpenRouter |
+| **Meetings** | AssemblyAI for the transcript, OpenAI for the brief |
+| **Recordings and text** | `%LOCALAPPDATA%\com.xander.xtalk` on Windows, `~/Library/Application Support/com.xander.xtalk` on a Mac |
+| **API keys** | Windows Credential Manager, or your login keychain on a Mac |
 
-- Audio goes to your chosen transcription provider. Cleanup sends your transcript and configured prompts/context to its provider. Their pricing, privacy, and retention policies apply.
-- Keys stay in **Windows Credential Manager**, or in your **login keychain** on a Mac (as passwords for `com.xander.xtalk`). The app doesn't load `.env` files.
-- Recordings and text stay under `%LOCALAPPDATA%\com.xander.xtalk` on Windows and `~/Library/Application Support/com.xander.xtalk` on a Mac. Preview and confirm audio retention changes in Settings. Re-importing matching audio after it expires offers to restore it to the existing meeting without a provider request. Restored audio counts as the newest for retention. Deleting local recordings doesn't delete copies already sent to providers.
-- No built-in analytics or diagnostic uploads. Diagnostic logs are local, on by default, and exclude credentials, audio, transcript text, and filenames. Find or disable them in General. Review logs before sharing them.
+- Cleanup sends the transcript and your prompt to its provider. Deleting a recording in x-talk doesn't delete a copy a provider already has.
+- By default, x-talk keeps the audio of your latest 100 dictations and 50 meetings. Text stays until you delete it.
+- Diagnostic logs are on by default, stay on your computer, and leave out keys, audio, text and filenames. Turn them off in **Settings → General**. Review logs before sharing them.
+- OpenAI, ElevenLabs and the meeting workflow have been tested with the live services. The other providers haven't had a full live test yet.
 
 ## Search your history
 

@@ -27,6 +27,7 @@ This repository is public. Use invented data for examples and tests. Before comm
 ## Keep documentation lean and current
 - Use `SPEC.md` as the development source of truth once the product discussion establishes it. Keep decisions, scope, acceptance criteria, and open questions there.
 - Update affected documentation in the same change as the implementation. Remove obsolete guidance and avoid duplicate explanations or status documents.
+- Treat the public website as part of the product. When a user-facing step, label, default, provider, limit or privacy behavior changes, check `README.md`, `site/index.html` and `site/guide/index.html`, and update them in the same change. Retake affected screenshots in `site/images/`, or say in the handoff which ones are out of date. See [Website and screenshots](docs/AGENT_WORKFLOW.md#website-and-screenshots).
 - Keep `README.md` limited to orientation and the setup/run/test commands that actually exist.
 
 ## Look up library and API details

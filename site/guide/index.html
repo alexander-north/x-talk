@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>x-talk guide</title>
+<meta name="description" content="Install x-talk, add an API key, and make your first dictation. Then set up cleanup and meetings.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="x-talk guide">
+<meta property="og:description" content="Install x-talk, add an API key, and make your first dictation. Then set up cleanup and meetings.">
+<meta property="og:url" content="https://alexander-north.github.io/x-talk/guide/">
+<meta property="og:image" content="https://alexander-north.github.io/x-talk/images/recorder-dark.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://alexander-north.github.io/x-talk/guide/">
+<link rel="icon" href="../images/heart.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap top">
+<a class="brand" href="../"><img src="../images/heart.svg" width="32" height="32" alt="">x-talk</a>
+<a href="https://github.com/alexander-north/x-talk/releases/latest">Download</a>
+<a href="https://github.com/alexander-north/x-talk">GitHub</a>
+</header>
+<main class="wrap guide" id="main">
+<nav aria-label="On this page"><ol>
+<li><a href="#install">Install</a></li>
+<li><a href="#key">Add an API key</a></li>
+<li><a href="#dictate">Your first dictation</a></li>
+<li><a href="#cleanup">Turn on cleanup</a></li>
+<li><a href="#live">See words as you talk</a></li>
+<li><a href="#meetings">Record a meeting</a></li>
+<li><a href="#library">Find past recordings</a></li>
+<li><a href="#adjust">Make it yours</a></li>
+<li><a href="#data">Where your data is</a></li>
+<li><a href="#help">If something goes wrong</a></li>
+</ol></nav>
+<article>
+<header>
+<h1>Get started</h1>
+<p class="lead">Install the app, add one key, press one shortcut. The first three sections get you dictating. The rest is there when you want it.</p>
+<p class="small">The names and conversations in these screenshots are invented.</p>
+</header>
+
+<section id="install">
+<h2>Install</h2>
+<p>Get the file for your computer from the <a href="https://github.com/alexander-north/x-talk/releases/latest">latest release</a>.</p>
+<h3>Windows</h3>
+<ol>
+<li>Download the file ending in <code>x64-setup.exe</code> and open it.</li>
+<li>Windows may say the publisher is unknown, because the installer isn't publisher-signed yet. Check that you downloaded it from this project's Releases page before you continue.</li>
+<li>Follow the installer. It adds Microsoft WebView2 if your computer doesn't have it.</li>
+</ol>
+<p class="small">Tested on Windows 10 Pro x64. Windows 11 hasn't had its own hardware test yet.</p>
+<h3>Mac</h3>
+<p>You need an Apple Silicon Mac with macOS 14.2 or later. Intel Macs aren't supported.</p>
+<ol>
+<li>Download the file ending in <code>aarch64.dmg</code>, open it, and drag x-talk into <strong>Applications</strong>.</li>
+<li>Open x-talk. macOS says it can't verify the app, because it isn't notarized by Apple. Click <strong>Done</strong> or <strong>Cancel</strong>, not Move to Trash.</li>
+<li>Go to <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>, and click <strong>Open Anyway</strong> next to the x-talk message.</li>
+<li>Confirm with <strong>Open Anyway</strong> (<strong>Open</strong> on macOS 14). After that, it opens normally.</li>
+</ol>
+<div class="note"><p>Only do this for a file from this project's Releases page. You can compare it with <code>SHA256SUMS.txt</code> on the same page. You don't need to turn off SmartScreen, Gatekeeper or any other protection.</p></div>
+<p class="small">Mac support is new. Dictation, meetings, playback and shortcuts were checked on one Mac. Bluetooth headsets, imports and in-app updates still need testing, so <a href="https://github.com/alexander-north/x-talk/issues">tell us how it goes</a>.</p>
+</section>
+
+<section id="key">
+<h2>Add an API key</h2>
+<p>An API key lets x-talk use your account with a speech provider. The provider bills you for what you use. If you're not sure which to pick, start with OpenAI: it's already selected, and one key covers dictation and cleanup.</p>
+<ol>
+<li>Create a key on your provider's website, and add billing there if it asks.</li>
+<li>In x-talk, open <strong>Settings → API Keys</strong> and click <strong>Add key</strong> next to the provider.</li>
+<li>Paste the key and click <strong>Save key</strong>.</li>
+<li>If you didn't choose OpenAI, open <strong>Settings → Providers</strong> and select your provider and model.</li>
+</ol>
+<div class="window"><picture><source srcset="../images/keys-dark.webp" media="(prefers-color-scheme: dark)"><img src="../images/keys-light.webp" width="1800" height="1440" alt="Settings, API Keys: OpenAI shows Key saved, and the other providers each have an Add key button" loading="lazy"></picture></div>
+<div class="scroll"><table>
+<thead><tr><th>Provider</th><th>Good for</th></tr></thead>
+<tbody>
+<tr><td><a href="https://platform.openai.com/api-keys">OpenAI</a></td><td>Dictation, cleanup and meeting briefs</td></tr>
+<tr><td><a href="https://openrouter.ai/settings/keys">OpenRouter</a></td><td>Dictation and cleanup with a choice of models. Uploads are limited to 25 MB.</td></tr>
+<tr><td><a href="https://elevenlabs.io/app/developers/api-keys">ElevenLabs</a></td><td>Dictation, with a live preview</td></tr>
+<tr><td><a href="https://www.assemblyai.com/dashboard/api-keys">AssemblyAI</a></td><td>Meeting transcripts and dictation</td></tr>
+<tr><td><a href="https://console.deepgram.com">Deepgram</a></td><td>Dictation</td></tr>
+<tr><td><a href="https://console.anthropic.com/settings/keys">Anthropic</a></td><td>Cleanup</td></tr>
+</tbody></table></div>
+<p class="small">OpenAI, ElevenLabs and the AssemblyAI meeting workflow have been tested with the live services. The others haven't had a full live test yet.</p>
+</section>
+
+<section id="dictate">
+<h2>Your first dictation</h2>
+<ol>
+<li>Press <kbd>Ctrl+Alt+Space</kbd>, or <kbd>Control+Option+Space</kbd> on a Mac. You can also click the microphone.</li>
+<li>Say something. The rays around the button follow your voice.</li>
+<li>Press the same shortcut to stop.</li>
+<li>Wait for the sound, then paste.</li>
+</ol>
+<div class="window"><picture><source srcset="../images/recording-dark.webp" media="(prefers-color-scheme: dark)"><img src="../images/recording-light.webp" width="1720" height="1400" alt="The recorder while recording: a stop button with the elapsed time, surrounded by orange and blue rays" loading="lazy"></picture></div>
+<p>To throw a recording away, press <kbd>Ctrl+Alt+Escape</kbd> (<kbd>Control+Option+Escape</kbd> on a Mac). If you cancel after you've stopped, while it's processing, your audio is kept. Your provider may still charge for a request it has already received.</p>
+<p>On a Mac, allow microphone access the first time, then press record again.</p>
+</section>
+
+<section id="cleanup">
+<h2>Turn on cleanup</h2>
+<p>Cleanup sends the transcript to an AI model, which tidies it before you paste. x-talk calls this Transformation, and it's off until you turn it on.</p>
+<ol>
+<li>Open <strong>Settings → Transformation</strong>.</li>
+<li>Turn on <strong>Transform new recordings and imports</strong>.</li>
+<li>Choose a provider and model. The ready-made prompt makes light corrections, and you can edit it.</li>
+</ol>
+<div class="window"><picture><source srcset="../images/cleanup-dark.webp" media="(prefers-color-scheme: dark)"><img src="../images/cleanup-light.webp" width="1800" height="1440" alt="Settings, Transformation: cleanup switched on, with provider, model, thinking level and prompt" loading="lazy"></picture></div>
+<p>x-talk copies the plain transcript first, then replaces it with the cleaned-up text. If you only want the cleaned-up version, turn off the first copy in <strong>Settings → Delivery and Sounds</strong>.</p>
+</section>
+
+<section id="live">
+<h2>See words as you talk</h2>
+<p>With an ElevenLabs or OpenRouter key, you can watch a live preview while you speak.</p>
+<ol>
+<li>Open <strong>Settings → Providers</strong> and choose ElevenLabs or OpenRouter.</li>
+<li>Set <strong>Recording transcription</strong> to <strong>Real-time</strong>.</li>
+</ol>
+<p>Your audio is sent while you speak, so cancelling can't take back what has already gone. OpenRouter's real-time service is an alpha, and each recording stops after 29 minutes.</p>
+</section>
+
+<section id="meetings">
+<h2>Record a meeting</h2>
+<p>You need keys for both AssemblyAI (the transcript) and OpenAI (the brief). Let everyone know they're being recorded.</p>
+<ol>
+<li>On the recorder, switch from <strong>Dictation</strong> to <strong>Meeting</strong>.</li>
+<li>Choose your microphone and the output you hear the call through. Both meters should move when there's sound.</li>
+<li>Click the button to start, and click it again to stop.</li>
+<li>Click <strong>Open meeting</strong>. The transcript arrives first, then the brief.</li>
+</ol>
+<div class="window"><picture><source srcset="../images/meeting-recorder-dark.webp" media="(prefers-color-scheme: dark)"><img src="../images/meeting-recorder-light.webp" width="1720" height="1400" alt="Meeting mode: a pink and gold button above the microphone and system audio selectors and their level meters" loading="lazy"></picture></div>
+<p>Wear headphones if you can. Without them, your microphone also picks up the other people from your speakers.</p>
+<p>Already have a recording? Click <strong>Import audio</strong> in Meeting mode and choose an audio or video file. For a video, x-talk keeps only the sound.</p>
+<h3>Review it</h3>
+<p>In <strong>Transcript</strong>, click a timestamp to hear that moment, or the pencil to correct the text or speaker. In <strong>Manage speakers</strong>, replace labels such as Speaker A with names. If you change the transcript, use <strong>Regenerate brief</strong> to update the brief.</p>
+<div class="window"><picture><source srcset="../images/meeting-transcript-dark.webp" media="(prefers-color-scheme: dark)"><img src="../images/meeting-transcript-light.webp" width="1800" height="2000" alt="A meeting transcript with named speakers and a timestamp on each turn" loading="lazy"></picture></div>
+<p>The brief is written by AI, so check important points against the transcript. <strong>Copy meeting JSON</strong> copies the transcript and brief together, ready to give to another tool. <strong>Copy brief</strong> copies just the brief as readable text.</p>
+</section>
+
+<section id="library">
+<h2>Find past recordings</h2>
+<p><strong>Transcripts</strong> lists your dictations. Search the text, play the audio, edit, export, or transcribe a recording again. <strong>Meetings</strong> has its own library with a card for each meeting.</p>
+<p>By default, x-talk keeps the audio of your latest 100 dictations and 50 meetings. The text stays until you delete it. You can change both limits in <strong>Settings</strong>, and x-talk shows what will be removed before you confirm.</p>
+</section>
+
+<section id="adjust">
+<h2>Make it yours</h2>
+<ul>
+<li><strong>Shortcuts and microphone:</strong> Settings → Recording.</li>
+<li><strong>Sounds and automatic copying:</strong> Settings → Delivery and Sounds. On Windows, you can also have x-talk paste the text at your cursor. This is off until you turn it on.</li>
+<li><strong>Theme, starting with your computer and updates:</strong> Settings → General.</li>
+<li><strong>Compact mode:</strong> the window icon in the left bar. It leaves only the recording controls.</li>
+</ul>
+<p>Closing the window leaves x-talk in the tray, or in the menu bar on a Mac, so the shortcut still works. To exit completely, choose <strong>Quit</strong> from that icon.</p>
+</section>
+
+<section id="data">
+<h2>Where your data is</h2>
+<div class="scroll"><table>
+<thead><tr><th></th><th>Windows</th><th>Mac</th></tr></thead>
+<tbody>
+<tr><td>Recordings and text</td><td><code>%LOCALAPPDATA%\com.xander.xtalk</code></td><td><code>~/Library/Application Support/com.xander.xtalk</code></td></tr>
+<tr><td>API keys</td><td>Windows Credential Manager</td><td>Login keychain</td></tr>
+</tbody></table></div>
+<p>Audio goes to the transcription provider you choose. If cleanup is on, the transcript and your prompt go to that provider. Deleting something in x-talk doesn't delete a copy a provider already has, so check the provider's retention policy.</p>
+<p>Diagnostic logs stay on your computer and leave out audio, text, filenames and keys. You can turn them off in <strong>Settings → General</strong>.</p>
+</section>
+
+<section id="help">
+<h2>If something goes wrong</h2>
+<div>
+<details><summary>The shortcut does nothing</summary><p>Check that x-talk is running in the tray or menu bar. Another app may be using the same shortcut, so try a different one in <strong>Settings → Recording</strong>.</p></details>
+<details><summary>x-talk says there's no microphone signal</summary><p>Check that your microphone isn't muted and that the right one is selected in <strong>Settings → Recording</strong>. Recording continues, and the warning clears when sound returns.</p></details>
+<details><summary>Nothing pastes, or old text pastes</summary><p>The clipboard may have been busy. Your text is still saved: open x-talk and use the copy button in the warning. This doesn't send anything to your provider again.</p></details>
+<details><summary>The provider returns an error</summary><p>Check the key, your remaining credit and your access to the model on the provider's website. Your audio is saved, so you can try again from <strong>Transcripts</strong>. A new attempt may be charged.</p></details>
+<details><summary>A Mac meeting has no sound from the other people</summary><p>In <strong>System Settings → Privacy &amp; Security</strong>, allow x-talk to record system audio. On macOS 15 and later it's under Screen &amp; System Audio Recording. Then restart x-talk.</p></details>
+<details><summary>The Mac asks for permission again after an update</summary><p>macOS can treat each new version as a different app, because x-talk isn't signed with an Apple Developer ID. Allow the microphone, system audio and keychain access again.</p></details>
+</div>
+<p>Still stuck, or found something confusing? <a href="https://github.com/alexander-north/x-talk/issues">Open an issue</a>. Leave out API keys, recordings and private text.</p>
+</section>
+</article>
+</main>
+<footer><div class="wrap">
+<span>x-talk is open source under Apache 2.0.</span>
+<a href="https://github.com/alexander-north/x-talk">GitHub</a>
+<a href="https://github.com/alexander-north/x-talk/issues">Report a problem</a>
+<a href="https://github.com/alexander-north/x-talk/blob/main/CONTRIBUTING.md">Contribute</a>
+<a href="https://github.com/alexander-north/x-talk/blob/main/SECURITY.md">Security</a>
+</div></footer>
+</body>
+</html>
