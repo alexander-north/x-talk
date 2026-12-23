@@ -1,5 +1,7 @@
 # Agent instructions
 
+This repository is public. Use invented data for examples and tests. Before committing or opening a PR, check the diff, fixtures, logs, screenshots and PR text for personal conversations, identifying details, local paths, credentials and other private data. Keep real user data out of all contributions.
+
 ## Start here
 - Read [the agent workflow](docs/AGENT_WORKFLOW.md) before implementation or native testing. It maps the code, test modes, Windows/WSL setup, and known build/test pitfalls.
 - Read the relevant sections of `SPEC.md` for product behavior; use `README.md` for bootstrap commands and `docs/RELEASING.md` for distribution.

@@ -409,6 +409,13 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
         self.call(move |db| read_entry(db, &id))
     }
     pub fn recordings(&self, query: RecordingQuery) -> Result<RecordingPage> {
+        self.recordings_with_related(query, vec![])
+    }
+    pub(crate) fn recordings_with_related(
+        &self,
+        query: RecordingQuery,
+        related: Vec<(String, u64)>,
+    ) -> Result<RecordingPage> {
         if ![25, 50, 100].contains(&query.page_size) {
             return Err(AppError::input(
                 "Choose 25, 50, or 100 recordings per page.",
@@ -431,9 +438,24 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
             let expression = format!("json_extract(document,'$.{field}')");
             let collation = if matches!(field.as_str(), "duration" | "bytes") { "" } else { "COLLATE NOCASE" };
             let mut statement = db.prepare(&format!("SELECT document FROM entries WHERE {filter} ORDER BY ({expression} IS NULL), {expression} {collation} {direction}, seq DESC LIMIT ?3 OFFSET ?2"))?;
-            let entries = statement.query_map(params![query.search, query.offset, query.page_size], |r| r.get::<_, String>(0))?
+            let mut entries = statement.query_map(params![query.search, query.offset, query.page_size], |r| r.get::<_, String>(0))?
                 .map(|r| Ok(serde_json::from_str(&r?)?)).collect::<Result<Vec<Entry>>>()?;
-            Ok(RecordingPage { entries, total: total as u64 })
+            // Literal results retain their normal sort order. Append only live,
+            // revision-matched suggestions that did not already match literally.
+            let mut total=total as u64;
+            if !related.is_empty(){
+                let mut extra=db.prepare(&format!("SELECT document FROM entries WHERE id=?2 AND deleting=0 AND json_extract(document,'$.revision')=?3 AND NOT ({filter})"))?;
+                for (id,rev) in related{
+                    let raw:Option<String>=extra.query_row(params![query.search,id,rev as i64],|r|r.get(0)).optional()?;
+                    if let Some(raw)=raw{
+                        if total>=u64::from(query.offset) && entries.len()<query.page_size as usize{
+                            entries.push(serde_json::from_str(&raw)?);
+                        }
+                        total+=1;
+                    }
+                }
+            }
+            Ok(RecordingPage { entries, total })
         })
     }
     pub fn edit_recording(
@@ -472,6 +494,33 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
             tx.commit()?;
             Ok(())
         })
+    }
+    /// Delete the retained first transcription for good, including its copies in finished jobs.
+    pub fn delete_original(&self, id: &str, rev: u64) -> Result<()> {
+        valid_id(id)?;
+        let id = id.to_owned();
+        self.call(move |db| {
+            let tx = db.transaction()?;
+            let mut entry = read_entry(&tx, &id)?;
+            if entry.revision != rev {
+                return Err(AppError::input("Entry changed. Reload before deleting."));
+            }
+            let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE entry_id=?1 AND status IN ('queued','running','canceling','paused','unknown'))", [&id], |r| r.get(0))?;
+            if pending {
+                return Err(AppError::input("Finish or discard pending work before deleting its original."));
+            }
+            entry.original_transcript = None;
+            entry.original_removed = true;
+            write_entry(&tx, &mut entry)?;
+            tx.execute(
+                "UPDATE jobs SET document=json_set(document,'$.input',NULL,'$.realtime',NULL) WHERE entry_id=?1",
+                [&id],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })?;
+        self.truncate_log();
+        Ok(())
     }
     pub fn reserve(&self, id: &str) -> Result<()> {
         let id = id.to_owned();
@@ -634,6 +683,9 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
             let tx = db.transaction()?;
             ensure_not_canceled(&tx, &j.id)?;
             let mut e = read_entry(&tx, &j.entry_id)?;
+            if e.original_transcript.is_none() && !e.original_removed {
+                e.original_transcript = Some(text.clone());
+            }
             e.transcript = Some(text);
             e.transcription_ms = elapsed_ms;
             e.transcript_revision += 1;
@@ -921,6 +973,10 @@ Ok(())}
                 }
             }
         }
+        self.truncate_log();
+    }
+    /// Drop deleted pages still held in the write-ahead log. Best effort.
+    fn truncate_log(&self) {
         let checkpoint = self.call(|db| {
             db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
             Ok(())
@@ -1186,6 +1242,46 @@ fn read_active_preset(db: &Connection) -> Result<Preset> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn related_results_are_paged_after_literals_and_checked_against_current_storage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path()).unwrap();
+        store
+            .call(|db| {
+                for i in 0..27 {
+                    let mut e =
+                        Entry::new(i.to_string(), "microphone", "Example".into(), None, 1., 0);
+                    e.transcript = Some(if i < 25 { "garden" } else { "plants" }.into());
+                    db.execute(
+                        "INSERT INTO entries(id,document) VALUES(?1,?2)",
+                        params![e.id, serde_json::to_string(&e)?],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let q = RecordingQuery {
+            search: "garden".into(),
+            sort: "created".into(),
+            descending: true,
+            offset: 25,
+            page_size: 25,
+        };
+        let related = vec![
+            ("0".into(), 1),
+            ("25".into(), 1),
+            ("26".into(), 0),
+            ("missing".into(), 1),
+        ];
+        let page = store
+            .recordings_with_related(q.clone(), related.clone())
+            .unwrap();
+        assert_eq!(page.total, 26);
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].id, "25");
+        store.clear_recordings(true).unwrap();
+        assert_eq!(store.recordings_with_related(q, related).unwrap().total, 0);
+    }
     fn plan(s: &Store, sql: &'static str) -> String {
         s.call(move |db| {
             let mut q = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;

@@ -25,11 +25,13 @@ pub struct View {
     restore_title: Option<String>,
     meeting: export::MeetingExport,
     error: Option<String>,
+    me: Option<String>,
     merges: usize,
     replacement: bool,
 }
 fn view(m: Meeting) -> Result<View> {
     Ok(View {
+        me: m.resolved_me(),
         meeting: export::project(&m)?,
         restore_title: m.restore.map(|offer| offer.title),
         error: m.attempt.error,
@@ -53,6 +55,7 @@ pub fn changed(app: &tauri::AppHandle) {
             .unwrap_or(false);
         crate::app::recording_indicator(app, dictation, meeting);
     }
+    crate::mcp::desktop::changed(app);
     let _ = app.emit("meetings-changed", ());
 }
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -284,6 +287,9 @@ pub enum Edit {
         from: String,
         into: String,
     },
+    MarkMe {
+        speaker: Option<String>,
+    },
     UndoMerge,
     Retry {
         transcription: bool,
@@ -326,6 +332,7 @@ pub async fn meeting_edit(
                     }
                     Edit::Name { speaker, name } => m.name_speaker(&speaker, &name)?,
                     Edit::Merge { from, into } => m.merge(&from, &into)?,
+                    Edit::MarkMe { speaker } => m.mark_me(speaker)?,
                     Edit::UndoMerge => m.undo_merge()?,
                     Edit::Retry { transcription } => m.retry(transcription)?,
                 }

@@ -1,3 +1,11 @@
+# Search your conversations
+
+- **Meetings** now searches the entire transcript and current brief. Select a speaker and time in the results to jump to that part of the conversation.
+- **Transcripts** shows the words around a match. To also find related ideas in both libraries, download the optional English search model in Settings → General. Search runs locally.
+- **Settings → MCP** lets trusted local assistants search and read titles and text in selected libraries and count phrases. Access starts off. A client can send results to an external model. Revoke access at any time. Audio is excluded.
+- **This is me** in Manage speakers identifies your own turns for that meeting.
+- x-talk now retains the first successful transcription of new dictations, even after edits. Open a transcript to view or delete its original. Deleting the dictation removes it too. Granted assistants can read originals.
+
 # Dictation progress on Windows
 
 - After you stop recording, a blue spinner appears on the taskbar and system tray hearts while x-talk processes your dictation. When processing finishes successfully, a green check mark appears for three seconds.

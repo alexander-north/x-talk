@@ -197,6 +197,7 @@ pub fn configuration_changed(app: &tauri::AppHandle) {
     let _ = app.emit("configuration-changed", ());
 }
 pub fn changed(app: &tauri::AppHandle) {
+    crate::mcp::desktop::changed(app);
     refresh_dock(app, None);
     let _ = app.emit("state-changed", ());
 }
@@ -666,6 +667,7 @@ pub fn run() {
             let meeting_provider: Arc<dyn crate::meetings::providers::MeetingProvider> = if crate::test_support::enabled() {
                 Arc::new(crate::test_support::TestProviders)
             } else { meeting_provider };
+            app.manage(crate::mcp::Host::new(&root));
             app.manage(AppState {
                 meeting_capture: Mutex::new(None),
                 meeting_monitor: Mutex::new(None),
@@ -697,6 +699,7 @@ pub fn run() {
                 shortcut_editing: AtomicBool::new(false),
                 dock: Mutex::default(),
             });
+            crate::mcp::desktop::start(app.handle().clone());
             crate::meetings::commands::start_worker(app.handle().clone(), meetings, meeting_provider);
             crate::updates::start(app.handle());
             let settings = store.settings()?;
@@ -829,6 +832,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            crate::mcp::access::mcp_access,
+            crate::mcp::desktop::meeting_search,
             crate::meetings::commands::meeting_play,
             crate::meetings::commands::meeting_devices,
             crate::meetings::commands::meeting_monitor,
@@ -858,6 +863,7 @@ pub fn run() {
             crate::commands::entry,
             crate::commands::retry,
             crate::commands::edit_recording,
+            crate::commands::delete_original,
             crate::commands::recordings,
             crate::commands::delete_entry,
             crate::commands::clear_recordings,

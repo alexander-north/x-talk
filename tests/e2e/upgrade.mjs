@@ -15,6 +15,13 @@ describe('Installed upgrade persistence',()=>{
   if(!readFileSync(path.join(installed,'LICENSE'),'utf8').includes('Apache License')||!readFileSync(path.join(installed,'NOTICE'),'utf8').includes('Alexander North'))throw Error('Installer omitted application license notices');
   if(process.env.XTALK_UPGRADE_PHASE==='seed'){
    if(Object.values(state.credentials).some(Boolean))throw Error('Refusing a profile with existing credentials');
+   // Keep generated credentials inside the disposable webview.
+   await browser.execute(async()=>{
+    const access=(name)=>window.__TAURI_INTERNALS__.invoke('mcp_access',{action:'create',name,dictation:true,meeting:false});
+    await access('Upgrade fixture');
+    const grant=(await access('Revoked fixture')).clients.find(c=>c.name==='Revoked fixture');
+    await window.__TAURI_INTERNALS__.invoke('mcp_access',{action:'revoke',name:grant.id,dictation:false,meeting:false});
+   });
    await command('save_settings',{settings:{...state.settings,theme:'night'}});
    const proposal=await command('audio_retention',{meetings:false,count:37,confirmation:null});
    await command('audio_retention',{meetings:false,count:37,confirmation:proposal.token});
@@ -24,7 +31,15 @@ describe('Installed upgrade persistence',()=>{
    if(state.settings.theme!=='night'||state.settings.keep_audio!==37||state.transformation.system!=='Installer upgrade acceptance marker.'||!state.credentials.openai)throw Error('Installer replacement lost persisted data');
    const entry=await command('entry',{id:'00000000-0000-4000-8000-000000000141'});
    if(entry.transcript!=='Saved raw text before upgrade.'||entry.transformed!=='Saved transformed text before upgrade.'||!entry.audio||readFileSync(entry.audio).length!==48044)throw Error('Installer replacement lost history or audio');
-   if(process.env.XTALK_UPGRADE_CLEANUP==='1')await command('credential',{provider:'openai',action:'delete',key:null});
+   if(entry.original_transcript!=null)throw Error('Upgrade fabricated an original for older history');
+   const access=(action,name='')=>command('mcp_access',{action,name,dictation:false,meeting:false});
+   const {clients,config}=await access('status');
+   const grant=clients.find(c=>c.name==='Upgrade fixture');
+   if(config||clients.length!==1||!grant?.dictation||grant.meeting)throw Error('Upgrade changed MCP access or restored a revoked client');
+   if(process.env.XTALK_UPGRADE_CLEANUP==='1'){
+    await access('revoke',grant.id);
+    await command('credential',{provider:'openai',action:'delete',key:null});
+   }
   }
  });
  after(async()=>{

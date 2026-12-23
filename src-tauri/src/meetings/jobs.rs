@@ -88,6 +88,7 @@ impl Worker {
                         }
                         self.store.publish(id, attempt, move |m| {
                             m.transcript = Some(transcript);
+                            m.me = None;
                             m.content_revision += 1;
                             m.brief = Brief::default();
                             m.attempt.replacement = false;

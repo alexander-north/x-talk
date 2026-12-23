@@ -1,7 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { AppState, Progress, Entry, Settings, Transformation, RecordingQuery, RecordingPage, Playback } from './types';
 export interface RetentionPreview { files:number; recordings:number; protected:number; token:string }
+export interface McpStatus {
+ clients: {id:string;name:string;dictation:boolean;meeting:boolean}[];
+ installed:boolean;
+ config:object|null;
+}
 export const api = {
+ mcp:(action:string,name='',dictation=false,meeting=false)=>
+   invoke<McpStatus>('mcp_access',{action,name,dictation,meeting}),
  retention:(meetings:boolean,count:number|null,confirmation:string|null=null)=>
    invoke<RetentionPreview>('audio_retention',{meetings,count,confirmation}),
  updateStatus: () => invoke<import('./types').UpdateStatus>('update_status'),
@@ -26,6 +33,7 @@ export const api = {
  export: (id: string) => invoke<void>('export_audio', { id }),
  play: (id: string, startAt=0, paused=false) => invoke<void>('play_audio', { id, startAt, paused }),
  stopPlayback: () => invoke<void>('stop_playback'),
+ deleteOriginal: (e: Entry) => invoke<void>('delete_original', {id:e.id,revision:e.revision}),
  copy: (id: string, kind: string) => invoke<void>('copy_text', { id, kind, text: null }),
  copyTest: (text: string) => invoke<void>('copy_text', { id: null, kind: null, text }),
  settings: (settings: Settings) => invoke<Settings>('save_settings', { settings }),

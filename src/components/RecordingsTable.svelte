@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
+  import type { SearchMatch } from '../types';
   import Pagination from './Pagination.svelte';
   import Activity from './Activity.svelte';
   import { api, message, duration } from '../ipc';
   import type { AppState, Entry, Job, Playback } from '../types';
-  import { defaultColumns, restoreColumns, moveColumn, wordCount, preview } from '../recordings';
+  import { defaultColumns, restoreColumns, moveColumn, wordCount, preview, searchPreview } from '../recordings';
   import Icon from './Icon.svelte';
   import CopyButton from './CopyButton.svelte';
   import AudioPlayer from './AudioPlayer.svelte';
@@ -41,6 +44,18 @@
   let loading = $state(true);
   let error = $state('');
   let request = 0;
+  let related = $state<SearchMatch[]>([]);
+  let indexVersion = $state(0);
+  // A related result needs its reason even when the matching column is hidden.
+  function reason(id: string, column: string) {
+    const hit = related.find((h) => h.id === id);
+    if (!hit || visible.some((c) => c.key === hit.field)) return undefined;
+    return column === visible[0]?.key ? hit : undefined;
+  }
+  onMount(() => {
+    const subscription = listen('search-ready', () => indexVersion++);
+    return () => { void subscription.then((stop) => stop()); };
+  });
   let columns = $state(restoreColumns(localStorage.getItem('xtalk.recordings.columns.v1')));
   let visible = $derived(columns.filter((c) => c.visible));
   $effect(() => {
@@ -62,6 +77,7 @@
     const key = refreshKey;
     const offset = page * pageSize;
     const filter = query;
+    if (filter) void indexVersion;
     const order = sort;
     const desc = descending;
     void key;
@@ -74,6 +90,7 @@
       const result = await api.recordings({ offset, search, sort, descending, page_size });
       if (id !== request) return;
       entries = result.entries;
+      related = result.related ?? [];
       total = result.total;
       error = '';
       if (page > 0 && offset >= total) page = Math.max(0, Math.ceil(total / pageSize) - 1);
@@ -271,18 +288,20 @@
                       >{/if}{/if}
                 {:else if c.key === 'transcript' || c.key === 'transformed'}{@const kind =
                     c.key}{@const text = e[kind]}
+                  {@const hit = related.find((h) => h.id === e.id && h.field === kind)}
                   <div class="table-text-cell">
                     <button
                       class="text-preview"
                       disabled={!text}
                       onclick={() => inspect(e, kind)}
-                      title={text ? 'View full text' : undefined}>{text ? preview(text) : '—'}</button
+                      title={text ? 'View full text' : undefined}>{text ? searchPreview(hit?.text ?? text, hit ? '' : query) : '—'}</button
                     ><CopyButton
                       available={!!text}
                       label={`Copy ${kind === 'transcript' ? 'transcript' : 'transformed output'} for ${e.title}`}
                       copy={() => run(() => api.copy(e.id, kind), 'Copied')}
                     />
                   </div>
+                  {#if hit}<span class="badge">Related</span>{/if}
                   {#if kind === 'transformed' && e.transformed && e.transformed_revision !== e.transcript_revision}<span
                       class="badge stale">Out of date</span
                     >{/if}
@@ -296,6 +315,9 @@
                 {:else if c.key === 'bytes'}{(e.bytes / 1024 / 1024).toFixed(2)} MB
                 {:else if c.key === 'source'}{e.source === 'import' ? 'Imported' : 'Microphone'}
                 {:else}<span class="plain-cell">{e[c.key as keyof Entry] ?? '—'}</span>{/if}
+                {#if reason(e.id, c.key)}{@const hidden = reason(e.id, c.key)!}<p class="recording-meta related-reason"
+                    ><span class="badge">Related</span> {preview(hidden.text)}</p
+                  >{/if}
               </td>{/each}<td class="row-actions" data-label="Actions"
               ><div class="row-action-buttons">
                 <button

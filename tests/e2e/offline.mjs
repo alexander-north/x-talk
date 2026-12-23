@@ -40,6 +40,39 @@ describe('Offline native acceptance',()=>{
   await browser.pause(3100);
   checkWindowHeart('idle');
  });
+ it('authorizes a local MCP client, reads synthetic text and revokes access', async()=>{
+  await $('button[aria-label="Settings"]').click();
+  await $('button=MCP').click();
+  await $('input[placeholder="My local assistant"]').setValue('Offline client');
+  await $('.choices label:first-child input').click();
+  await browser.saveScreenshot('.tmp/mcp-settings.png');
+  await $('button=Grant read access').click();
+  const config=$('textarea[aria-label="Private MCP configuration"]');
+  await config.waitForExist();
+  const {command:exe,args,env}=JSON.parse(await config.getValue()).mcpServers['x-talk'];
+  const requests=[
+    ['initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'test',version:'1'}}],
+    ['tools/list',{}],
+    ['tools/call',{name:'search_history',arguments:{phrase:'raw'}}],
+    ['tools/call',{name:'read_history',arguments:{id:entry.id,revision:entry.revision,field:'original'}}],
+    ['tools/call',{name:'history_stats',arguments:{phrase:'raw'}}],
+    ['tools/call',{name:'search_history',arguments:{phrase:'synthetic wav'}}],
+  ];
+  const input=requests.map(([method,params],id)=>JSON.stringify({jsonrpc:'2.0',method,params,id})).join('\n')+'\n';
+  const run=()=>execFileSync(exe,args,{env:{...process.env,...env},encoding:'utf8',timeout:30000,input})
+    .trim().split('\n').map(line=>JSON.parse(line).result);
+  const [,list,search,read,stats,titled]=run();
+  if(list.tools.length!==3 || search.structuredContent?.results[0]?.id!==entry.id ||
+     read.structuredContent?.parts[0]?.text!==entry.transcript ||
+     stats.structuredContent?.total.occurrences!==1 ||
+     titled.structuredContent?.results[0]?.match.field!=='title')throw Error('MCP results did not match imported text');
+  await $('button=Done').click();
+  await $('button=Revoke').click();
+  await $('button=Revoke').waitForExist({reverse:true});
+  if(!run().slice(2).every(result=>result.isError))throw Error('Revoked MCP token still worked');
+  await $('button=General').click();
+  await $('button[aria-label="Recorder"]').click();
+ });
  it('stages dictation retention and rejects a direct change through general settings',async()=>{
   const initial=(await command('state')).settings;
   const blocked=await browser.execute(async settings=>{
@@ -71,8 +104,37 @@ describe('Offline native acceptance',()=>{
    const page=await command('recordings',{query:{search,sort:'created',descending:true,offset:0}});
    if(page.total!==1)throw Error('Search failed for '+search);
   }
+  if(process.env.XTALK_TEST_MODEL_DIR){
+   const search=$('input[aria-label="Search recordings"]');
+   await search.setValue('transcript raw acceptance');
+   await expect($('.table-text-cell + .badge')).toHaveText('Related');
+   const field=(await command('recordings',{query:{search:'transcript raw acceptance',sort:'created',descending:true,offset:0}})).related[0].field;
+   const picker=$('.column-picker summary');
+   await picker.click();
+   const shown=$(`.column-option:nth-of-type(${field==='transcript'?2:3}) input`);
+   await shown.click();
+   await picker.click();
+   await expect($('.related-reason')).toHaveText(expect.stringContaining('Related'));
+   await picker.click();
+   await $('button=Reset columns').click();
+   await picker.click();
+   await expect($('.related-reason')).not.toExist();
+   await $('button[aria-label="Clear search"]').click();
+  }
   await $('button[title="Edit recording"]').click();await $('dialog textarea').setValue('Changed raw words');await $('button=Save changes').click();
   await expect($('.badge.stale')).toHaveText('Out of date');
+  await $('td[data-label="Transcript"] .text-preview').click();
+  await $('.original summary').click();
+  await expect($('[aria-label="Original transcription"]')).toHaveText('Acceptance raw transcript.');
+  await browser.saveScreenshot('.tmp/original-transcription.png');
+  await $('button=Delete original').click();
+  await $('button=Keep original').click();
+  await $('button=Delete original').click();
+  await $('button=Delete permanently').click();
+  await expect($('.original')).not.toExist();
+  const kept=await command('entry',{id:entry.id});
+  if(kept.original_transcript!==null||kept.transcript!=='Changed raw words')throw Error('Deleting the original changed the wrong text');
+  await $('button[aria-label="Close dialog"]').click();
   await $('input[aria-label="Search recordings"]').setValue('no match');
   await $('button=Clear All').click();await $('button=Cancel').click();
   if((await command('history',{offset:0})).length!==1)throw Error('Canceled confirmation deleted data');

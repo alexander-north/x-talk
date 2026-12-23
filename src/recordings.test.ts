@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {defaultColumns,restoreColumns,moveColumn} from './recordings';
+import {searchPreview,defaultColumns,restoreColumns,moveColumn} from './recordings';
 describe('recordings column preferences',()=>{
  it('validates persisted data, drops unknown/duplicate columns, bounds widths, and keeps a column visible',()=>{
   const columns=restoreColumns(JSON.stringify([{key:'transcript',width:100000,visible:false},{key:'transcript',width:10,visible:true},{key:'unsafe',visible:true},...defaultColumns.filter(c=>c.key!=='transcript').map(c=>({...c,width:-1,visible:false}))]));
@@ -13,6 +13,11 @@ describe('recordings column preferences',()=>{
 });
 
 describe('recording summaries',()=>{
+ it('shows late matches in context and preserves default previews',()=>{
+  const text='A long introduction. '.repeat(40)+'A hidden NEEDLE near the end.';
+  expect(searchPreview(text,'needle')).toContain('hidden NEEDLE');
+  expect(searchPreview(text,'')).not.toContain('NEEDLE');
+ });
  it('drops legacy subtitle columns and limits previews without changing copied source text',async()=>{
   const {wordCount,preview}=await import('./recordings');
   expect(restoreColumns('[{"key":"subtitle","visible":true}]').some(c=>c.key==='subtitle')).toBe(false);

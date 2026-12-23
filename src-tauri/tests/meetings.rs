@@ -59,6 +59,20 @@ fn fixture() -> Meeting {
 }
 
 #[test]
+fn me_follows_merge_and_undo_without_changing_the_brief() {
+    let mut m = fixture();
+    assert!(m.mark_me(Some("unknown".into())).is_err());
+    m.mark_me(Some("B".into())).unwrap();
+    assert_eq!(m.content_revision, 0);
+    m.merge("B", "A").unwrap();
+    assert_eq!(m.resolved_me().as_deref(), Some("A"));
+    m.undo_merge().unwrap();
+    assert_eq!(m.resolved_me().as_deref(), Some("B"));
+    m.mark_me(None).unwrap();
+    assert_eq!(m.resolved_me(), None);
+}
+
+#[test]
 fn json_preserves_originals_and_union_coverage_after_corrections_and_chained_merge() {
     let mut m = fixture();
     m.correct(

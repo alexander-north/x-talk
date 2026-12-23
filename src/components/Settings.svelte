@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SearchSettings from './SearchSettings.svelte';
+  import Mcp from "./Mcp.svelte";
   import { onMount, untrack, tick } from 'svelte';
   import { notify } from '../notifications';
   import { isMac } from '../platform';
@@ -299,6 +301,7 @@
             }}
           />{label}</label
         >{/each}
+      <SearchSettings />
       <Updates {snapshot} {guard} {change} />
       <h2>Diagnostics</h2>
       <p class="help">Version {snapshot.diagnostics.version} · Build {snapshot.diagnostics.build_id}</p>
@@ -325,6 +328,8 @@
           {snapshot.diagnostics.dropped_events} diagnostic events could not be written.
         </p>{/if}
       <RetentionControl value={settings.keep_audio} saved={refresh} />
+    {:else if section === 'MCP'}
+      <Mcp />
     {:else if section === 'Meetings'}
       <label
         >Transcription provider<select aria-label="Meeting transcription provider"

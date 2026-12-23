@@ -63,6 +63,18 @@ x-talk runs on your computer, but it isn't an offline transcriber. The providers
 - Diagnostic logs are on by default, stay on your computer, and leave out keys, audio, text and filenames. Turn them off in **Settings → General**. Review logs before sharing them.
 - OpenAI, ElevenLabs and the meeting workflow have been tested with the live services. The other providers haven't had a full live test yet.
 
+## Search your history
+
+Search **Transcripts** for words in a dictation or its cleaned text. Search **Meetings** across titles, briefs and full transcripts. Select a matching speaker and timestamp to jump to that turn.
+
+For related ideas, choose **Settings → General → Semantic search** and download the optional English model (31 MB). Search runs locally. Direct matches appear first, followed by suggestions marked **Related**. No assistant setup is required.
+
+## Connect a local AI assistant
+
+In **Settings → MCP**, name a trusted client, choose Dictations and/or Meetings and select **Grant read access**. Copy the one-time JSON into your client's local stdio MCP settings. For clients with separate fields, use the generated command, arguments and environment. Keep the token private. Leave x-talk running in the tray. **Revoke** stops new reads. Clients can retain results and forward them to a hosted model.
+
+Try “Find my five longest dictations from last week” or “How often did I say ‘um’ per thousand words?” Search checks both your dictation transcript and its current cleaned output. Each recording appears once. Ask for the transcript alone to verify what was said. See the [local assistant guide](docs/MCP.md) for examples and troubleshooting. In **Manage speakers**, choose **This is me** for personal meeting searches. Access includes titles and saved originals, even after edits. Open a transcript to view or delete its original. From this version onward, x-talk keeps the first successful transcription it receives per dictation until you delete it, the entry or all dictations.
+
 ## Found something weird?
 
 I'd love to hear about it. [Open an issue](https://github.com/alexander-north/x-talk/issues), tell me what happened, and what you expected instead. Something feeling confusing is useful feedback too. You don't need to write code to help.
