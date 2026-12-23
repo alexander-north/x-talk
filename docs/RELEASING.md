@@ -109,7 +109,7 @@ Normal `npm run desktop:build` remains available without private keys for contri
 
 The macOS app is **not signed with an Apple Developer ID and not notarized**. The bundle is ad-hoc signed (`bundle.macOS.signingIdentity: "-"`) with the hardened runtime and the `com.apple.security.device.audio-input` entitlement. Consequences:
 
-- Gatekeeper blocks the first launch of a downloaded copy. Users approve it once in **System Settings → Privacy & Security → Open Anyway** (README has the steps). Never advise disabling Gatekeeper or removing quarantine attributes with Terminal commands.
+- Gatekeeper blocks the first launch of a downloaded copy. Users approve it once in **System Settings → Privacy & Security → Open Anyway** (the website guide has the steps). Never advise disabling Gatekeeper or removing quarantine attributes with Terminal commands.
 - An ad-hoc signature has no stable identity: every release has a new code hash. macOS may therefore ask again for Microphone and system-audio access, and for Keychain access to saved API keys, after each update. Organization-managed Macs may forbid running such apps at all.
 - In-app updates download the archive directly (no quarantine attribute), verify it with the updater key, and replace the `.app` in place. This path has no automated test and must be checked by hand on a Mac (install an older release from its `.dmg`, update, confirm relaunch, settings, history and keys).
 - The FFmpeg tools inside `Contents/Resources/binaries` are separately ad-hoc signed executables sealed into the bundle signature. Whether Gatekeeper evaluates them separately when the approved app starts them must be confirmed by importing a file in a freshly downloaded, approved copy.
@@ -122,7 +122,7 @@ This needs an Apple Developer Program membership and a **Developer ID Applicatio
 - Notarization: either an App Store Connect API key (`APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_PATH` to the `.p8`) or `APPLE_ID`, `APPLE_PASSWORD` (app-specific password) and `APPLE_TEAM_ID`.
 - Keep `hardenedRuntime: true` and the entitlements file. Notarization rejects unsigned or ad-hoc Mach-O files anywhere in the bundle, so `ffmpeg`/`ffprobe` must be signed with the Developer ID, `--options runtime` and `--timestamp` before bundling (or moved to Tauri's `externalBin`, which the bundler signs). Their bytes then change: write the build manifest after signing (or teach `release.py` and `macos-bundle.sh` to compare the code without its signature).
 - Store the certificate and notarization credentials as secrets of a GitHub Environment restricted to `main`, and expose them only to the signing/notarizing steps. Because Tauri signs during `tauri build`, keeping the build step secret-free means building unsigned, then signing, notarizing (`xcrun notarytool submit --wait`) and stapling (`xcrun stapler staple`) the `.app` in a separate step, and producing the `.dmg` afterwards (for example with `tauri bundle --bundles dmg`) and notarizing it too. Create the updater archive from the stapled app.
-- Then remove the Open Anyway instructions from README and update the consequences above. A Developer ID identity also gives the app a stable code identity, so permissions and Keychain access survive updates (after one final re-approval).
+- Then remove the Open Anyway instructions from README and `site/guide/` and update the consequences above. A Developer ID identity also gives the app a stable code identity, so permissions and Keychain access survive updates (after one final re-approval).
 
 ### Local macOS build
 
@@ -150,7 +150,7 @@ Fix a bad release with a new main commit and higher version, not a moved tag or 
 
 ## Public distribution checks
 
-Review release artifacts, README screenshots, notices, and history for private content. Verify anonymous download/update URLs and enable private vulnerability reporting in GitHub Code security settings. Hardware microphone/shortcut acceptance, provider live checks, Windows 11 coverage and all hands-on macOS checks remain distinct from hosted synthetic tests. Keep test evidence in `.tmp/`; record durable product decisions in SPEC.
+Review release artifacts, README and website screenshots, notices, and history for private content. Verify anonymous download/update URLs and enable private vulnerability reporting in GitHub Code security settings. Hardware microphone/shortcut acceptance, provider live checks, Windows 11 coverage and all hands-on macOS checks remain distinct from hosted synthetic tests. Keep test evidence in `.tmp/`; record durable product decisions in SPEC.
 
 The final visibility change is an explicit owner action. After it, check the Releases download links and `https://github.com/alexander-north/x-talk/releases/latest/download/latest.json` without GitHub authentication, follow each platform's immutable URL in the manifest, and check for updates from an installed production app on each platform. Existing published releases become publicly accessible with the repository; another build is not required just for visibility. Never embed a PAT to work around private downloads.
 
