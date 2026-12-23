@@ -495,6 +495,33 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
             Ok(())
         })
     }
+    /// Delete the retained first transcription for good, including its copies in finished jobs.
+    pub fn delete_original(&self, id: &str, rev: u64) -> Result<()> {
+        valid_id(id)?;
+        let id = id.to_owned();
+        self.call(move |db| {
+            let tx = db.transaction()?;
+            let mut entry = read_entry(&tx, &id)?;
+            if entry.revision != rev {
+                return Err(AppError::input("Entry changed. Reload before deleting."));
+            }
+            let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE entry_id=?1 AND status IN ('queued','running','canceling','paused','unknown'))", [&id], |r| r.get(0))?;
+            if pending {
+                return Err(AppError::input("Finish or discard pending work before deleting its original."));
+            }
+            entry.original_transcript = None;
+            entry.original_removed = true;
+            write_entry(&tx, &mut entry)?;
+            tx.execute(
+                "UPDATE jobs SET document=json_set(document,'$.input',NULL,'$.realtime',NULL) WHERE entry_id=?1",
+                [&id],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })?;
+        self.truncate_log();
+        Ok(())
+    }
     pub fn reserve(&self, id: &str) -> Result<()> {
         let id = id.to_owned();
         self.call(move |db| {
@@ -656,7 +683,7 @@ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()}
             let tx = db.transaction()?;
             ensure_not_canceled(&tx, &j.id)?;
             let mut e = read_entry(&tx, &j.entry_id)?;
-            if e.original_transcript.is_none() {
+            if e.original_transcript.is_none() && !e.original_removed {
                 e.original_transcript = Some(text.clone());
             }
             e.transcript = Some(text);
@@ -946,6 +973,10 @@ Ok(())}
                 }
             }
         }
+        self.truncate_log();
+    }
+    /// Drop deleted pages still held in the write-ahead log. Best effort.
+    fn truncate_log(&self) {
         let checkpoint = self.call(|db| {
             db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
             Ok(())

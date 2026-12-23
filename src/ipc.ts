@@ -33,6 +33,7 @@ export const api = {
  export: (id: string) => invoke<void>('export_audio', { id }),
  play: (id: string, startAt=0, paused=false) => invoke<void>('play_audio', { id, startAt, paused }),
  stopPlayback: () => invoke<void>('stop_playback'),
+ deleteOriginal: (e: Entry) => invoke<void>('delete_original', {id:e.id,revision:e.revision}),
  copy: (id: string, kind: string) => invoke<void>('copy_text', { id, kind, text: null }),
  copyTest: (text: string) => invoke<void>('copy_text', { id: null, kind: null, text }),
  settings: (settings: Settings) => invoke<Settings>('save_settings', { settings }),

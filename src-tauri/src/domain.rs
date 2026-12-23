@@ -520,8 +520,12 @@ pub struct Entry {
     pub bytes: u64,
     pub transcript: Option<String>,
     pub transcript_revision: u64,
+    /// The first successful transcription, kept through edits and retries.
     #[serde(default)]
     pub original_transcript: Option<String>,
+    /// Somebody deleted the original, so a later retry must not store another one.
+    #[serde(default)]
+    pub original_removed: bool,
     pub transformed: Option<String>,
     pub transformed_revision: Option<u64>,
     #[serde(default)]
@@ -554,6 +558,7 @@ impl Entry {
             transcript: None,
             transcript_revision: 0,
             original_transcript: None,
+            original_removed: false,
             transformed: None,
             transformed_revision: None,
             transcription_ms: None,

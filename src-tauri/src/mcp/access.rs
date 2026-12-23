@@ -6,6 +6,8 @@ use rusqlite::{Connection, OpenFlags};
 #[cfg(feature = "desktop")]
 use serde_json::{json, Value};
 use std::{fs::File, path::Path};
+#[cfg(any(feature = "desktop", test))]
+use std::{sync::Mutex, time::Duration};
 
 pub const DENIED: Error = "Start x-talk and check this client's access in the MCP settings.";
 pub fn reader(path: &Path) -> Result<Connection, Error> {
@@ -14,22 +16,44 @@ pub fn reader(path: &Path) -> Result<Connection, Error> {
 #[cfg(any(feature = "desktop", test))]
 pub struct Host {
     dir: std::path::PathBuf,
-    _lock: Option<File>,
+    lock: Mutex<Option<File>>,
 }
 #[cfg(any(feature = "desktop", test))]
 impl Host {
     pub fn new(root: &Path) -> Self {
-        let dir = root.join("mcp");
-        let lock = (|| {
-            std::fs::create_dir_all(&dir).ok()?;
-            let lock = File::create(dir.join("running")).ok()?;
-            lock.try_lock_exclusive().ok()?;
-            Some(lock)
-        })();
-        Self { dir, _lock: lock }
+        let host = Self {
+            dir: root.join("mcp"),
+            lock: Mutex::default(),
+        };
+        // A client checking for the app holds a shared lock for an instant.
+        for _ in 0..20 {
+            if host.running() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        host
+    }
+    /// Hold the exclusive lock that tells clients the app is running. Retried on use,
+    /// so a failure at startup does not disable the settings until a restart.
+    fn running(&self) -> bool {
+        let Ok(mut held) = self.lock.lock() else {
+            return false;
+        };
+        if held.is_none() {
+            *held = (|| {
+                std::fs::create_dir_all(&self.dir).ok()?;
+                let lock = File::create(self.dir.join("running")).ok()?;
+                FileExt::try_lock_exclusive(&lock).ok()?;
+                Some(lock)
+            })();
+        }
+        held.is_some()
     }
     pub(super) fn db(&self) -> Result<Connection, Error> {
-        self._lock.as_ref().ok_or(DENIED)?;
+        if !self.running() {
+            return Err(DENIED);
+        }
         let db = Connection::open(self.dir.join("access.sqlite3")).map_err(|_| DENIED)?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS grants (id TEXT PRIMARY KEY, name TEXT UNIQUE, secret TEXT UNIQUE, dictation INTEGER, meeting INTEGER)").map_err(|_|DENIED)?;
         Ok(db)
@@ -38,7 +62,8 @@ impl Host {
 pub fn authorize(root: &Path, hash: &str) -> Result<(bool, bool), Error> {
     let dir = root.join("mcp");
     let guard = File::open(dir.join("running")).map_err(|_| DENIED)?;
-    match guard.try_lock_exclusive() {
+    // Shared, so two clients never mistake each other for the app.
+    match FileExt::try_lock_shared(&guard) {
         Err(e) if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {}
         _ => return Err(DENIED),
     }

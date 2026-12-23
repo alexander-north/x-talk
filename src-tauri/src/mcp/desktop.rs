@@ -1,14 +1,13 @@
 //! Local library search. No client grant is needed for the desktop user's own views.
 use super::{
-    history::{words, Doc, Index},
+    history::{words, Doc, Index, Part},
     model::Model,
     query::excerpt,
-    ranking::{Topic, PASSAGE},
+    ranking::{Topic, MIN_SIMILARITY},
     Error,
 };
 
 const PAUSED: Error = "Indexing paused";
-const RELATED_MIN: f32 = 0.5;
 const RELATED_LIMIT: usize = 20;
 
 #[derive(serde::Serialize)]
@@ -28,15 +27,15 @@ pub(super) fn prepare(
     model: Option<&Model>,
     busy: &impl Fn() -> bool,
 ) -> Result<(), Error> {
-    doc.parts.retain(|p| p.field != "original");
+    // The library views match titles themselves.
+    doc.parts
+        .retain(|p| !matches!(p.field, "original" | "title"));
     for p in &mut doc.parts {
         if let Some(model) = model {
-            for chunk in p.tokens.chunks(PASSAGE) {
-                if busy() {
-                    return Err(PAUSED);
-                }
-                p.vectors.push(model.encode(chunk));
+            if busy() {
+                return Err(PAUSED);
             }
+            p.encode(model);
         }
         p.tokens = Vec::new();
     }
@@ -79,9 +78,9 @@ pub(super) fn matches(
     let mut exact = vec![];
     let mut nearby = vec![];
     for d in index.docs.values() {
-        let mut best = None;
-        for p in &d.parts {
-            if meetings {
+        let mut literal = None;
+        if meetings {
+            for p in &d.parts {
                 let lower = p.text.to_lowercase();
                 if let Some(pos) = lower.find(&needle) {
                     // Lowercasing can expand a character. Map back to the original boundary.
@@ -94,46 +93,43 @@ pub(super) fn matches(
                             n > pos
                         })
                         .map_or(0, |(i, _)| i);
-                    best = Some((2., p, at));
+                    literal = Some((p, at));
                     break;
                 }
             }
-            if topic.enabled() {
-                for (i, v) in p.vectors.iter().enumerate() {
-                    let score = topic.similarity(v);
-                    if score >= RELATED_MIN && best.is_none_or(|(s, _, _)| score > s) {
-                        best = Some((score, p, i * PASSAGE));
-                    }
-                }
-            }
         }
-        if let Some((score, p, at)) = best {
-            let related = score < 2.;
-            if related
-                && !meetings
-                && d.parts
+        let hit = |p: &Part, text: String, related: bool| Match {
+            id: d.id.clone(),
+            revision: d.revision,
+            field: p.field,
+            text,
+            speaker: p.speaker.clone(),
+            turn: p.turn.clone(),
+            related,
+        };
+        if let Some((p, at)) = literal {
+            exact.push(hit(p, snippet(&p.text, at), false));
+            continue;
+        }
+        let best = d
+            .parts
+            .iter()
+            .filter_map(|p| {
+                topic
+                    .closest(p, &(0..usize::MAX))
+                    .map(|(s, word)| (s, p, word))
+            })
+            .filter(|(score, ..)| *score >= MIN_SIMILARITY)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((score, p, word)) = best {
+            // The library table finds and pages its own literal matches.
+            if meetings
+                || !d
+                    .parts
                     .iter()
                     .any(|p| p.text.to_lowercase().contains(&needle))
             {
-                continue;
-            }
-            let hit = Match {
-                id: d.id.clone(),
-                revision: d.revision,
-                field: p.field,
-                text: if related {
-                    excerpt(&p.text, at)
-                } else {
-                    snippet(&p.text, at)
-                },
-                speaker: p.speaker.clone(),
-                turn: p.turn.clone(),
-                related,
-            };
-            if related {
-                nearby.push((score, hit))
-            } else {
-                exact.push(hit)
+                nearby.push((score, hit(p, excerpt(&p.text, word), true)));
             }
         }
     }
@@ -218,9 +214,14 @@ mod worker {
                 }
                 if search.model.get().is_none() {
                     let Some(model) = Model::load(&root.join("mcp")) else {
-                        // Drop on-demand literal previews after edits or deletions.
+                        // Without the model, keep literal previews current once somebody
+                        // has searched. Rebuilding on the next keystroke would be slower.
                         if let Ok(mut idx) = search.meetings.write() {
-                            idx.docs.clear();
+                            if !idx.docs.is_empty() {
+                                let _ = idx.refresh_with(root, (false, true), |doc| {
+                                    prepare(doc, None, &busy)
+                                });
+                            }
                         }
                         continue;
                     };

@@ -13,6 +13,7 @@
   import { captureStatus } from './meetings/ipc';
   import RecordingsTable from './components/RecordingsTable.svelte';
   import CopyButton from './components/CopyButton.svelte';
+  import OriginalText from './components/OriginalText.svelte';
   import SettingsView from './components/Settings.svelte';
   import { settingsWriter, nextTheme } from './settings';
   import { refreshQueue } from './refresh';
@@ -613,6 +614,7 @@
         >
           {selected[textKind]}
         </div>
+        {#if textKind === 'transcript'}<OriginalText bind:entry={selected} {busy} {run} />{/if}
       {:else if confirm === 'unsaved'}<p>
           You have unsaved text changes. Save them before leaving this view?
         </p>

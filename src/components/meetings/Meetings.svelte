@@ -101,16 +101,24 @@
     return () => { cancelled = true; clearTimeout(timer); };
   });
   const matches = $derived(new Map(results.map((hit) => [hit.id, hit])));
+  function mentions(row: Summary, text: string) {
+    return row.title.toLowerCase().includes(text) || !!row.preview?.toLowerCase().includes(text);
+  }
+  // A meeting found by its title or preview is a direct match, never merely related.
+  function evidence(row: Summary) {
+    const hit = matches.get(row.id);
+    if (hit?.revision !== row.revision) return undefined;
+    return hit.related && mentions(row, search.trim().toLowerCase()) ? undefined : hit;
+  }
   const filtered = $derived.by(() => {
     const text = search.trim().toLowerCase();
     if (!text) return rows;
     const direct: Summary[] = [];
     const nearby = new Map<string, Summary>();
     for (const row of rows) {
-      const hit = matches.get(row.id);
-      if (row.title.toLowerCase().includes(text) || row.preview?.toLowerCase().includes(text) ||
-          (hit?.revision === row.revision && !hit.related)) direct.push(row);
-      else if (hit?.revision === row.revision) nearby.set(row.id, row);
+      const hit = evidence(row);
+      if (mentions(row, text) || (hit && !hit.related)) direct.push(row);
+      else if (hit) nearby.set(row.id, row);
     }
     return direct.concat(results.flatMap((h) => nearby.has(h.id) ? [nearby.get(h.id)!] : []));
   });
@@ -295,7 +303,7 @@
     {#if searchError}<p role="alert" class="error-text">{searchError}</p>{/if}
     <div class="meeting-library">
       {#each filtered.slice(page * pageSize, (page + 1) * pageSize) as row (row.id)}
-        {@const hit = matches.get(row.id)?.revision === row.revision ? matches.get(row.id) : undefined}
+        {@const hit = evidence(row)}
         <article
           class="meeting-card"
         >

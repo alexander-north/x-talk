@@ -1,13 +1,13 @@
 use super::{
     digest,
-    history::{words, Doc, Index, Part},
-    ranking::{self, Candidates, Hit, Topic},
+    history::{tokens, words, Doc, Index, Part},
+    ranking::{self, passages, Candidates, Hit, Topic},
     Error,
 };
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -73,7 +73,7 @@ impl Filter {
     }
     fn accepts(&self, p: &Part, combined: bool) -> bool {
         (p.field == self.field.as_deref().unwrap_or("transcript")
-            || (combined && p.field == "transformed"))
+            || (combined && matches!(p.field, "transformed" | "title")))
             && (!self.me || p.me)
             && self.speaker.as_ref().is_none_or(|s| {
                 p.speaker
@@ -135,15 +135,7 @@ fn read(index: &Index, args: &Value) -> Result<Value, Error> {
     Ok(json!({"record":d.meta(),"parts":parts,"next_offset":more.then_some(next)}))
 }
 pub(super) fn excerpt(text: &str, word: usize) -> String {
-    let mut prev = false;
-    let start = text
-        .char_indices()
-        .filter(|(_, c)| {
-            let yes = c.is_alphanumeric();
-            let first = yes && !prev;
-            prev = yes;
-            first
-        })
+    let start = tokens(text)
         .nth(word.saturating_sub(8))
         .map_or(0, |(i, _)| i);
     text[start..].chars().take(350).collect()
@@ -194,14 +186,16 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
     for d in index.docs.values_mut().filter(|d| f.matches(d)) {
         let (mut length, mut occurrences) = (0, 0);
         let mut best = Candidates::default();
+        // The first word of the phrase in each part that contains it.
+        let mut phrases = HashMap::new();
         for (i, p) in d
             .parts
-            .iter_mut()
+            .iter()
             .enumerate()
             .filter(|(_, p)| f.accepts(p, combined))
         {
-            // Length describes the record once. A rewrite never adds to its source length.
-            if !combined || p.field != "transformed" || length == 0 {
+            // Length describes the record once. A rewrite or title never adds to its source length.
+            if !combined || p.field == "transcript" || (p.field == "transformed" && length == 0) {
                 length += p.tokens.len();
             }
             let mut first = None;
@@ -212,18 +206,31 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
                         first.get_or_insert(j);
                     }
                 }
-                if first.is_none() {
-                    continue;
-                }
             }
             if stats {
                 continue;
             }
-            topic.consider(p, i, first, &mut best);
+            if let Some(word) = first {
+                phrases.insert(i, word);
+            } else if !exact.is_empty() {
+                continue;
+            }
+            if topic.terms.is_empty() {
+                best.lexical(1., 0., || (i, first.unwrap_or(0)));
+            }
         }
-        if length == 0 {
+        // A title can identify a record without text, but browsing lists only readable ones.
+        if length == 0 && (stats || (topic.terms.is_empty() && exact.is_empty())) {
             unavailable += 1;
             continue;
+        }
+        if !stats && !topic.terms.is_empty() {
+            // Excluded speakers never contribute words to a match.
+            for passage in passages(&d.parts, |p| f.accepts(p, combined)) {
+                if exact.is_empty() || passage.iter().any(|s| phrases.contains_key(&s.part)) {
+                    topic.consider(&mut d.parts, &passage, &phrases, &mut best);
+                }
+            }
         }
         if length < f.min_words || f.max_words.is_some_and(|n| length > n) {
             continue;
@@ -264,7 +271,9 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
         }
     }
     if stats {
-        return Ok(json!({"total":counts,"months":months,"missing_field_or_speaker":unavailable}));
+        return Ok(
+            json!({"total":counts,"months":months,"missing_field_or_speaker":unavailable,"unreadable_records":index.unreadable.len()}),
+        );
     }
     let order = args["sort"].as_str().unwrap_or("relevance");
     hits.sort_by(|a, b| {
@@ -274,7 +283,8 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
                 .duration
                 .unwrap_or_default()
                 .total_cmp(&index.docs[&a.id].duration.unwrap_or_default()),
-            "oldest" => a.date.cmp(&b.date),
+            // Unknown dates come last in either direction.
+            "oldest" => (a.date.is_none(), &a.date).cmp(&(b.date.is_none(), &b.date)),
             "newest" => b.date.cmp(&a.date),
             _ => b.evidence.0.total_cmp(&a.evidence.0),
         }
@@ -286,18 +296,23 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
     }
     let mut key = args.clone();
     key.as_object_mut().unwrap().remove("cursor");
-    let signature = digest(
-        serde_json::to_string(&(key, topic.enabled(), index.revisions()))
-            .unwrap()
-            .as_bytes(),
-    );
+    // A cursor stays valid while the results before it are unchanged, so new dictations
+    // elsewhere do not interrupt paging. Nothing is repeated or skipped.
+    let signature = |offset: usize| {
+        let seen: Vec<_> = hits.iter().take(offset).map(|h| &h.id).collect();
+        digest(
+            serde_json::to_string(&(&key, topic.enabled(), seen))
+                .unwrap()
+                .as_bytes(),
+        )
+    };
     let offset = match args["cursor"].as_str() {
         Some(c) => c
             .split_once(':')
-            .filter(|(_, s)| *s == signature)
-            .and_then(|(n, _)| n.parse::<usize>().ok())
-            .filter(|n| *n < hits.len())
-            .ok_or("Invalid cursor or changed history. Restart search.")?,
+            .and_then(|(n, s)| Some((n.parse::<usize>().ok()?, s)))
+            .filter(|(n, s)| *n <= hits.len() && *s == signature(*n))
+            .map(|(n, _)| n)
+            .ok_or("Earlier results changed or the cursor belongs to another search. Repeat it without a cursor.")?,
         None => 0,
     };
     let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 50) as usize;
@@ -316,6 +331,6 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
         })
         .collect::<Vec<_>>();
     Ok(
-        json!({"results":items,"matches":hits.len(),"mode":if topic.terms.is_empty(){"exact"}else if topic.enabled(){"hybrid"}else{"keyword_only"},"next_cursor":(offset+limit<hits.len()).then(||format!("{}:{signature}",offset+limit))}),
+        json!({"results":items,"matches":hits.len(),"mode":if topic.terms.is_empty(){"exact"}else if topic.enabled(){"hybrid"}else{"keyword_only"},"unreadable_records":index.unreadable.len(),"next_cursor":(offset+limit<hits.len()).then(||format!("{}:{}",offset+limit,signature(offset+limit)))}),
     )
 }

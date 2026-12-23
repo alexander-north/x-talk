@@ -124,7 +124,7 @@ try {
 }
 ```
 
-For optional offline semantic coverage, set `XTALK_TEST_MODEL_DIR` to a directory containing verified Potion `vocab.txt` and `model.safetensors` files. Offline acceptance copies just those two files to the synthetic profile. Without it, run the same suite to exercise literal search. Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --features desktop --lib semantic_match_without_shared_words -- --ignored` with that variable to test ranking. Keep model files, tokens and private history out of fixtures and screenshots.
+For optional offline semantic coverage, set `XTALK_TEST_MODEL_DIR` to a directory containing verified Potion `vocab.txt` and `model.safetensors` files. Offline acceptance copies just those two files to the synthetic profile. Without it, run the same suite to exercise literal search. Run `cargo test --manifest-path src-tauri/Cargo.toml --locked --features desktop --lib semantic_ -- --include-ignored --nocapture` with that variable to test ranking and print the counts for the labelled queries. Hosted CI runs both. The ignored `download_and_verify_model` test fills an empty directory. Keep model files, tokens and private history out of fixtures and screenshots.
 
 Use `XTALK_APP_PATH` only when deliberately testing a particular executable; otherwise the runner selects `src-tauri/target/debug/x-talk.exe`. Check the native `state` diagnostics (PID, version/build identity, test-provider status) when multiple copies or builds exist. The acceptance package uses version `0.0.0` for updater comparisons; diagnostics report the Cargo source version/build identity. Neither version alone proves that a process is the intended production or acceptance executable.
 

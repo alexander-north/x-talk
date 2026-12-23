@@ -211,6 +211,47 @@ fn transcript_retry_preserves_old_transform_and_manual_metadata() {
     assert_eq!(saved.subtitle, "My subtitle");
     assert!(s.transformed(&j, "late".into(), None).is_err());
 }
+#[test]
+fn deleting_an_original_removes_every_copy_and_a_retry_does_not_restore_it() {
+    let (dir, s) = store();
+    let e = admit(&s, "initial", true);
+    let mut j = s.next().unwrap().unwrap();
+    s.transcript(&j, "private wording".into(), None).unwrap();
+    j.input = Some("private wording".into());
+    s.checkpoint(&j).unwrap();
+    let e = s.entry(&e.id).unwrap();
+    assert!(s.delete_original(&e.id, e.revision).is_err());
+    j.status = "complete".into();
+    s.checkpoint(&j).unwrap();
+    s.edit_recording(
+        &e.id,
+        e.revision,
+        "Title".into(),
+        String::new(),
+        "public".into(),
+    )
+    .unwrap();
+    assert!(s.delete_original(&e.id, e.revision).is_err());
+    let e = s.entry(&e.id).unwrap();
+    s.delete_original(&e.id, e.revision).unwrap();
+    let saved = s.entry(&e.id).unwrap();
+    assert_eq!(saved.original_transcript, None);
+    assert_eq!(saved.transcript.as_deref(), Some("public"));
+    let mut files = 0;
+    for file in std::fs::read_dir(dir.path()).unwrap().flatten() {
+        if file.file_name().to_string_lossy().contains("sqlite3") {
+            let bytes = std::fs::read(file.path()).unwrap_or_default();
+            assert!(!bytes.windows(15).any(|w| w == b"private wording"));
+            files += 1;
+        }
+    }
+    assert!(files > 0);
+    s.retry(&e.id, saved.revision, "transcribe", snapshot(true))
+        .unwrap();
+    let retry = s.next().unwrap().unwrap();
+    s.transcript(&retry, "again".into(), None).unwrap();
+    assert_eq!(s.entry(&e.id).unwrap().original_transcript, None);
+}
 #[derive(Default)]
 struct Fakes {
     events: Mutex<Vec<String>>,

@@ -863,6 +863,7 @@ pub fn run() {
             crate::commands::entry,
             crate::commands::retry,
             crate::commands::edit_recording,
+            crate::commands::delete_original,
             crate::commands::recordings,
             crate::commands::delete_entry,
             crate::commands::clear_recordings,
