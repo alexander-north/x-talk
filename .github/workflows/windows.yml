@@ -99,6 +99,25 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --features desktop,test-providers --all-targets --locked -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --features desktop --locked
+      # The pinned revision never changes, so later runs reuse the first download.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .tmp/mcp-model
+          key: potion-base-8M-bf8b056651a2c21b8d2565580b8569da283cab23
+      - name: Semantic search tests with the verified model
+        env:
+          XTALK_TEST_MODEL_DIR: ${{ github.workspace }}/.tmp/mcp-model
+        run: |
+          if (!(Test-Path .tmp/mcp-model/model.safetensors)) {
+            foreach ($attempt in 1..3) {
+              cargo test --manifest-path src-tauri/Cargo.toml --features desktop --locked --lib download_and_verify_model -- --ignored
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 15
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          cargo test --manifest-path src-tauri/Cargo.toml --features desktop --locked --lib semantic_ -- --include-ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Always built without the updater key, so npm scripts, build.rs and proc-macros never see it.
       - name: Build installer
         run: |
@@ -137,6 +156,7 @@ jobs:
       - name: Stage isolated acceptance executable
         run: |
           New-Item -ItemType Directory -Force .tmp/acceptance/binaries | Out-Null
+          Copy-Item -Recurse .tmp/mcp-model .tmp/acceptance/mcp-model
           Copy-Item src-tauri/target/debug/x-talk.exe .tmp/acceptance/x-talk.exe
           Copy-Item src-tauri/binaries/* .tmp/acceptance/binaries/
           Copy-Item LICENSE,NOTICE .tmp/acceptance/
@@ -250,7 +270,10 @@ jobs:
         env:
           XTALK_E2E_OFFLINE: '1'
           XTALK_APP_PATH: .tmp/acceptance/x-talk.exe
-        run: npm run test:e2e
+        run: |
+          # Artifacts reused from an older run may not include the search model.
+          if (Test-Path .tmp/acceptance/mcp-model) { $env:XTALK_TEST_MODEL_DIR = '.tmp/acceptance/mcp-model' }
+          npm run test:e2e
       - name: Signed update handoff and persistence
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}

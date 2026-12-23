@@ -6,7 +6,7 @@
   import Activity from './Activity.svelte';
   import { api, message, duration } from '../ipc';
   import type { AppState, Entry, Job, Playback } from '../types';
-  import { defaultColumns, restoreColumns, moveColumn, wordCount, searchPreview } from '../recordings';
+  import { defaultColumns, restoreColumns, moveColumn, wordCount, preview, searchPreview } from '../recordings';
   import Icon from './Icon.svelte';
   import CopyButton from './CopyButton.svelte';
   import AudioPlayer from './AudioPlayer.svelte';
@@ -46,6 +46,12 @@
   let request = 0;
   let related = $state<SearchMatch[]>([]);
   let indexVersion = $state(0);
+  // A related result needs its reason even when the matching column is hidden.
+  function reason(id: string, column: string) {
+    const hit = related.find((h) => h.id === id);
+    if (!hit || visible.some((c) => c.key === hit.field)) return undefined;
+    return column === visible[0]?.key ? hit : undefined;
+  }
   onMount(() => {
     const subscription = listen('search-ready', () => indexVersion++);
     return () => { void subscription.then((stop) => stop()); };
@@ -309,6 +315,9 @@
                 {:else if c.key === 'bytes'}{(e.bytes / 1024 / 1024).toFixed(2)} MB
                 {:else if c.key === 'source'}{e.source === 'import' ? 'Imported' : 'Microphone'}
                 {:else}<span class="plain-cell">{e[c.key as keyof Entry] ?? '—'}</span>{/if}
+                {#if reason(e.id, c.key)}{@const hidden = reason(e.id, c.key)!}<p class="recording-meta related-reason"
+                    ><span class="badge">Related</span> {preview(hidden.text)}</p
+                  >{/if}
               </td>{/each}<td class="row-actions" data-label="Actions"
               ><div class="row-action-buttons">
                 <button

@@ -565,6 +565,17 @@ pub async fn edit_recording(
     .await
 }
 #[tauri::command]
+pub async fn delete_original(app: tauri::AppHandle, id: String, revision: u64) -> Result<()> {
+    blocking(move || {
+        app.state::<AppState>()
+            .store
+            .delete_original(&id, revision)?;
+        changed(&app);
+        Ok(())
+    })
+    .await
+}
+#[tauri::command]
 pub async fn delete_entry(
     app: tauri::AppHandle,
     id: String,
@@ -681,6 +692,7 @@ pub async fn copy_text(
         match kind.as_deref() {
             Some("transcript") => e.transcript,
             Some("transformed") => e.transformed,
+            Some("original") => e.original_transcript,
             _ => None,
         }
         .ok_or_else(|| AppError::input("Requested text is unavailable."))?

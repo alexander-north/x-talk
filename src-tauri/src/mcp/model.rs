@@ -1,4 +1,4 @@
-//! Pinned English Potion weights. A single normalized sum of WordPiece vectors per passage.
+//! Pinned English Potion weights. A single normalized sum of WordPiece vectors per window.
 use super::digest;
 #[cfg(feature = "desktop")]
 use super::Error;
@@ -53,6 +53,29 @@ pub struct Model {
     weights: Vec<f32>,
 }
 pub type Vector = [f32; 256];
+/// A stored vector in a quarter of the space. Rounding moves a similarity by under 0.01.
+pub struct Packed {
+    scale: f32,
+    values: [i8; 256],
+}
+impl Packed {
+    pub fn new(vector: &Vector) -> Self {
+        let scale = vector.iter().fold(1e-10_f32, |m, x| m.max(x.abs())) / 127.;
+        Self {
+            scale,
+            values: vector.map(|x| (x / scale).round() as i8),
+        }
+    }
+    pub fn dot(&self, other: &Vector) -> f32 {
+        let sum: f32 = self
+            .values
+            .iter()
+            .zip(other)
+            .map(|(a, b)| f32::from(*a) * b)
+            .sum();
+        sum * self.scale
+    }
+}
 impl Model {
     pub fn load(dir: &Path) -> Option<Self> {
         let read = |(name, size, hash): (&str, usize, &str)| {
@@ -78,10 +101,10 @@ impl Model {
     }
     // A string composed solely of unknown fragments can have a plausible but
     // arbitrary vector. Keep literal lookup available for these identifiers.
-    pub fn recognizes(&self, words: &[String]) -> bool {
-        words.iter().any(|word| self.vocab.contains_key(word))
+    pub fn knows(&self, word: &str) -> bool {
+        self.vocab.contains_key(word)
     }
-    pub fn encode(&self, words: &[String]) -> Vector {
+    pub fn encode<'w>(&self, words: impl IntoIterator<Item = &'w String>) -> Vector {
         let mut out = [0.; 256];
         for word in words {
             if word.len() > 100 {

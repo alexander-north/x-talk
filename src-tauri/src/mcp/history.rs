@@ -1,20 +1,52 @@
 use super::{
     access::reader,
-    model::{Model, Vector},
+    model::{Model, Packed},
+    ranking::windows,
     Error,
 };
 use crate::{domain::Entry, meetings::domain::Meeting};
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
     path::Path,
 };
 const UNAVAILABLE: Error = "Library unavailable or changed. Retry the query.";
+/// Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Khmer, Burmese.
+fn spaceless(c: char) -> bool {
+    matches!(c,
+        '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}'
+        | '\u{3005}'..='\u{3007}' | '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}'
+        | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
+        | '\u{ff66}'..='\u{ff9f}' | '\u{20000}'..='\u{3ffff}')
+}
+pub fn unsegmented(word: &str) -> bool {
+    word.chars().next().is_some_and(spaceless)
+}
+/// Words with their byte offsets. Scripts without spaces yield one character at a time,
+/// so a phrase inside a sentence still matches consecutive words.
+pub fn tokens(s: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut chars = s.char_indices().peekable();
+    std::iter::from_fn(move || loop {
+        let (start, c) = chars.next()?;
+        if !c.is_alphanumeric() {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        if !spaceless(c) {
+            while let Some((i, c)) = chars.next_if(|(_, c)| c.is_alphanumeric() && !spaceless(*c)) {
+                end = i + c.len_utf8();
+            }
+        }
+        return Some((start, &s[start..end]));
+    })
+}
 pub fn words(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_alphanumeric())
-        .filter(|v| !v.is_empty())
-        .map(str::to_lowercase)
-        .collect()
+    tokens(s).map(|(_, word)| word.to_lowercase()).collect()
+}
+/// A dictation is named after its start time until someone renames it.
+fn automatic(title: &str) -> bool {
+    chrono::NaiveDateTime::parse_from_str(title, "%b %e, %Y · %I:%M %p").is_ok()
 }
 pub struct Part {
     pub field: &'static str,
@@ -23,7 +55,8 @@ pub struct Part {
     pub speaker: Option<String>,
     pub me: bool,
     pub turn: Value,
-    pub vectors: Vec<Vector>,
+    /// One vector per window, in order. Empty until encoded.
+    pub vectors: Vec<Packed>,
 }
 impl Part {
     fn new(field: &'static str, text: String) -> Self {
@@ -37,11 +70,20 @@ impl Part {
             vectors: vec![],
         }
     }
+    /// A brief reply says too little to compare by meaning. It stays searchable by word.
+    pub fn encode(&mut self, model: &Model) {
+        if self.vectors.is_empty() && (self.turn.is_null() || self.tokens.len() >= 5) {
+            self.vectors = windows(self.tokens.len())
+                .map(|w| Packed::new(&model.encode(&self.tokens[w])))
+                .collect();
+        }
+    }
 }
 pub struct Doc {
     pub id: String,
     pub revision: u64,
     pub kind: &'static str,
+    pub title: String,
     pub date: Option<String>,
     pub added: String,
     pub source: &'static str,
@@ -50,7 +92,7 @@ pub struct Doc {
 }
 impl Doc {
     pub fn meta(&self) -> Value {
-        json!({"id":self.id,"revision":self.revision,"kind":self.kind,"date":self.date,"added":self.added,"source":self.source,"duration_seconds":self.duration})
+        json!({"id":self.id,"revision":self.revision,"kind":self.kind,"title":self.title,"date":self.date,"added":self.added,"source":self.source,"duration_seconds":self.duration})
     }
     pub(super) fn dictation(e: Entry) -> Self {
         let mut parts = vec![];
@@ -65,10 +107,14 @@ impl Doc {
                 parts.push(Part::new("transformed", t))
             }
         }
+        if !automatic(&e.title) {
+            parts.push(Part::new("title", e.title.clone()))
+        }
         Self {
             id: e.id,
             revision: e.revision,
             kind: "dictation",
+            title: e.title,
             date: Some(e.created.clone()),
             added: e.created,
             source: if e.source == "microphone" {
@@ -80,18 +126,17 @@ impl Doc {
             parts,
         }
     }
-    fn meeting(m: Meeting) -> Result<Self, Error> {
+    fn meeting(m: Meeting) -> Self {
         let mut parts = vec![];
+        let mut originals = vec![];
         let me = m.resolved_me();
         if let Some(t) = &m.transcript {
             for turn in &t.turns {
                 let edit = t.corrections.get(&turn.id);
-                let speaker = t
-                    .resolve(
-                        edit.and_then(|e| e.speaker.as_deref())
-                            .unwrap_or(&turn.speaker),
-                    )
-                    .map_err(|_| UNAVAILABLE)?;
+                let speaker = edit
+                    .and_then(|e| e.speaker.as_deref())
+                    .unwrap_or(&turn.speaker);
+                let speaker = t.resolve(speaker).unwrap_or_else(|_| speaker.to_owned());
                 let name = t
                     .names
                     .get(&speaker)
@@ -103,10 +148,16 @@ impl Doc {
                     p.speaker = Some(name.clone());
                     p.me = me.as_ref() == Some(&speaker);
                     p.turn = json!({"id":turn.id,"generation":t.generation,"start":turn.start,"end":turn.end,"speaker_id":speaker});
-                    parts.push(p);
+                    if field == "original" {
+                        originals.push(p)
+                    } else {
+                        parts.push(p)
+                    }
                 }
             }
         }
+        // Keep each field contiguous so neighbouring turns form one keyword passage.
+        parts.append(&mut originals);
         if !m.brief_stale() {
             if let Some(b) = m.brief.content {
                 let mut lines = vec![b.title, b.summary];
@@ -121,10 +172,14 @@ impl Doc {
                 parts.push(Part::new("brief", lines.join("\n")));
             }
         }
-        Ok(Self {
+        if !automatic(&m.title) {
+            parts.push(Part::new("title", m.title.clone()));
+        }
+        Self {
             id: m.id,
             revision: m.revision,
             kind: "meeting",
+            title: m.title,
             date: m.meeting_date.map(|d| d.value),
             added: m.added_at,
             source: if matches!(m.source, crate::meetings::domain::SourceKind::Recording) {
@@ -134,13 +189,15 @@ impl Doc {
             },
             duration: m.duration,
             parts,
-        })
+        }
     }
 }
 #[derive(Default)]
 pub struct Index {
     pub docs: BTreeMap<String, Doc>,
     pub model: Option<Model>,
+    /// Records this version cannot read, by revision. They never hide the rest.
+    pub unreadable: BTreeMap<String, u64>,
 }
 impl Index {
     pub fn revisions(&self) -> Vec<(String, u64)> {
@@ -164,7 +221,7 @@ impl Index {
             (
                 scope.0,
                 "x-talk.sqlite3",
-                "SELECT id,json_extract(document,'$.revision') FROM entries WHERE deleting=0",
+                "SELECT id,CASE WHEN json_valid(document) THEN json_extract(document,'$.revision') END FROM entries WHERE deleting=0",
                 "SELECT document FROM entries WHERE id=?1 AND deleting=0",
                 false,
             ),
@@ -184,37 +241,50 @@ impl Index {
                 .prepare(list)
                 .and_then(|mut s| {
                     s.query_map([], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+                        let revision = r.get::<_, Option<i64>>(1).unwrap_or_default();
+                        Ok((r.get::<_, String>(0)?, revision.unwrap_or_default() as u64))
                     })?
                     .collect::<Result<Vec<_>, _>>()
                 })
                 .map_err(|_| UNAVAILABLE)?;
             let mut stmt = db.prepare(get).map_err(|_| UNAVAILABLE)?;
             for (id, rev) in rows {
-                if !live.insert(id.clone()) {
-                    return Err(UNAVAILABLE);
-                }
-                if self.docs.get(&id).is_some_and(|d| d.revision == rev) {
+                if self.docs.get(&id).is_some_and(|d| d.revision == rev)
+                    || self.unreadable.get(&id) == Some(&rev)
+                {
+                    live.insert(id);
                     continue;
                 }
-                let raw: String = stmt
+                let raw: Option<String> = stmt
                     .query_row([&id], |r| r.get(0))
+                    .optional()
                     .map_err(|_| UNAVAILABLE)?;
-                let mut doc = if meeting {
-                    Doc::meeting(serde_json::from_str(&raw).map_err(|_| UNAVAILABLE)?)?
+                // Deleted since the listing. An edit in between simply yields the newer text.
+                let Some(raw) = raw else { continue };
+                let doc = if meeting {
+                    serde_json::from_str(&raw).ok().map(Doc::meeting)
                 } else {
-                    Doc::dictation(serde_json::from_str(&raw).map_err(|_| UNAVAILABLE)?)
+                    serde_json::from_str(&raw).ok().map(Doc::dictation)
                 };
-                if doc.id != id || doc.revision != rev {
-                    return Err(UNAVAILABLE);
+                match doc.filter(|d| d.id == id) {
+                    Some(mut doc) => {
+                        prepare(&mut doc)?;
+                        self.unreadable.remove(&id);
+                        self.docs.insert(id.clone(), doc);
+                    }
+                    None => {
+                        self.docs.remove(&id);
+                        self.unreadable.insert(id.clone(), rev);
+                    }
                 }
-                prepare(&mut doc)?;
-                self.docs.insert(id, doc);
+                live.insert(id);
                 changed = true;
             }
         }
-        changed |= self.docs.len() != live.len();
+        let before = self.docs.len() + self.unreadable.len();
         self.docs.retain(|id, _| live.contains(id));
+        self.unreadable.retain(|id, _| live.contains(id));
+        changed |= before != self.docs.len() + self.unreadable.len();
         Ok(changed)
     }
 }

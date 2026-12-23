@@ -57,14 +57,16 @@ describe('Offline native acceptance',()=>{
     ['tools/call',{name:'search_history',arguments:{phrase:'raw'}}],
     ['tools/call',{name:'read_history',arguments:{id:entry.id,revision:entry.revision,field:'original'}}],
     ['tools/call',{name:'history_stats',arguments:{phrase:'raw'}}],
+    ['tools/call',{name:'search_history',arguments:{phrase:'synthetic wav'}}],
   ];
   const input=requests.map(([method,params],id)=>JSON.stringify({jsonrpc:'2.0',method,params,id})).join('\n')+'\n';
   const run=()=>execFileSync(exe,args,{env:{...process.env,...env},encoding:'utf8',timeout:30000,input})
     .trim().split('\n').map(line=>JSON.parse(line).result);
-  const [,list,search,read,stats]=run();
+  const [,list,search,read,stats,titled]=run();
   if(list.tools.length!==3 || search.structuredContent?.results[0]?.id!==entry.id ||
      read.structuredContent?.parts[0]?.text!==entry.transcript ||
-     stats.structuredContent?.total.occurrences!==1)throw Error('MCP results did not match imported text');
+     stats.structuredContent?.total.occurrences!==1 ||
+     titled.structuredContent?.results[0]?.match.field!=='title')throw Error('MCP results did not match imported text');
   await $('button=Done').click();
   await $('button=Revoke').click();
   await $('button=Revoke').waitForExist({reverse:true});
@@ -197,10 +199,33 @@ describe('Offline native acceptance',()=>{
    const search=$('input[aria-label="Search recordings"]');
    await search.setValue('transcript raw acceptance');
    await expect($('.table-text-cell + .badge')).toHaveText('Related');
+   const field=(await command('recordings',{query:{search:'transcript raw acceptance',sort:'created',descending:true,offset:0}})).related[0].field;
+   const picker=$('.column-picker summary');
+   await picker.click();
+   const shown=$(`.column-option:nth-of-type(${field==='transcript'?2:3}) input`);
+   await shown.click();
+   await picker.click();
+   await expect($('.related-reason')).toHaveText(expect.stringContaining('Related'));
+   await picker.click();
+   await $('button=Reset columns').click();
+   await picker.click();
+   await expect($('.related-reason')).not.toExist();
    await $('button[aria-label="Clear search"]').click();
   }
   await $('button[title="Edit recording"]').click();await $('dialog textarea').setValue('Changed raw words');await $('button=Save changes').click();
   await expect($('.badge.stale')).toHaveText('Out of date');
+  await $('td[data-label="Transcript"] .text-preview').click();
+  await $('.original summary').click();
+  await expect($('[aria-label="Original transcription"]')).toHaveText('Acceptance raw transcript.');
+  await browser.saveScreenshot('.tmp/original-transcription.png');
+  await $('button=Delete original').click();
+  await $('button=Keep original').click();
+  await $('button=Delete original').click();
+  await $('button=Delete permanently').click();
+  await expect($('.original')).not.toExist();
+  const kept=await command('entry',{id:entry.id});
+  if(kept.original_transcript!==null||kept.transcript!=='Changed raw words')throw Error('Deleting the original changed the wrong text');
+  await $('button[aria-label="Close dialog"]').click();
   await $('input[aria-label="Search recordings"]').setValue('no match');
   await $('button=Clear All').click();await $('button=Cancel').click();
   if((await command('history',{offset:0})).length!==1)throw Error('Canceled confirmation deleted data');

@@ -29,7 +29,8 @@
 
 <h3>Local assistant access</h3>
 <p class="help">Allow a trusted MCP client on this computer to read text while x-talk is running.
-  Anyone with its token can read the entire selected history, including original text before edits.
+  Anyone with its token can read the entire selected history: titles, text and original
+  transcriptions from before edits. Open a transcript to view or delete its original.
   A client may send results to a cloud model. Audio stays private.</p>
 {#if error}<p role="alert" class="error-text">{error}</p>{/if}
 {#if status}
