@@ -23,7 +23,7 @@ You'll need an API key from a supported provider. There's no x-talk account or a
    - **Mac (Apple Silicon, macOS 14.2 or later):** `x-talk_<version>_aarch64.dmg`. Open it and drag x-talk into **Applications**. The first launch needs one extra approval, described below.
 2. Open **Settings → API Keys**, add your key, then pick a transcription provider and model in **Providers**.
 3. Press **Ctrl+Alt+Space** (on a Mac, **Control+Option+Space**), talk, and press it again to stop. The microphone button works too.
-4. Paste! With automatic copying enabled, your transcript goes straight to the clipboard. You can also copy it from the app.
+4. Paste! With automatic copying enabled, your transcript goes straight to the clipboard. You can also copy it from the app. On Windows, **Paste automatically at cursor** in **Delivery and Sounds** can paste it for you; it is off by default.
 
 For cleanup, enable **Transformation** and choose its provider, model, and prompts. The cleaned-up text replaces the transcript on your clipboard when ready; both stay available in the app. Automatic copying is configurable in **Delivery and Sounds**. With automatic copying on, a completion sound confirms each successful copy. A failed copy plays the error sound instead. If the clipboard is busy, use the Copy button in the warning to copy the saved result without another provider request.
 
@@ -52,9 +52,9 @@ On a Mac, x-talk asks for **Microphone** access on first use, including when pre
 
 ## A few nice things
 
-- **Less retyping.** Import existing audio, or find an earlier recording to play, edit, export, or retry.
+- **Less retyping.** Import existing audio by choosing it or dropping it on the recorder, or find an earlier recording to play, edit, export, or retry.
 - **Words as you go.** ElevenLabs has an optional real-time mode with a live preview. Imports and retries use batch transcription.
-- **Meetings.** Record microphone and system audio, or import audio/video. AssemblyAI creates a speaker-labelled transcript and OpenAI Luna writes the brief. Rename or merge speakers, correct turns, and copy the complete meeting as JSON. Video imports retain only extracted audio. Meeting audio defaults to the latest 50 recordings; text stays until you delete it.
+- **Meetings.** Record microphone and system audio, or import audio/video. AssemblyAI creates a speaker-labelled transcript and OpenAI Luna writes the brief. Rename or merge speakers, correct turns, and copy the brief as readable text or the complete meeting as JSON. Video imports retain only extracted audio. Meeting audio defaults to the latest 50 recordings; text stays until you delete it.
 - **A little room on your screen.** Compact mode keeps just the recording controls. Pick a light, dark, or system theme, and adjust sounds and shortcuts to suit you.
 
 Closing the window keeps x-talk in the tray (the menu bar on a Mac). Use **Quit** to exit, or change that behavior in **Settings → General**. Updates live there too. Versions before 1.5 need one manual upgrade; in-app downloads require public GitHub releases.

@@ -36,6 +36,8 @@ pub struct AppState {
     pub capture: Capture,
     pub media: Arc<Ffmpeg>,
     pub keys: Arc<dyn CredentialStore>,
+    /// Opens provider connections early; absent in acceptance builds, which stay offline.
+    pub connections: Option<Arc<Providers>>,
     pub wake: Arc<Notify>,
     pub test: Arc<Mutex<Option<PresetTest>>>,
     pub gate: Mutex<()>,
@@ -53,6 +55,7 @@ pub struct AppState {
     pub shortcut_error: Mutex<Option<AppError>>,
     pub shortcut_editing: AtomicBool,
     pub dock: Mutex<DockState>,
+    pub paste_target: crate::paste::Target,
 }
 /// Dock badge state and what is currently drawn.
 #[derive(Default)]
@@ -191,6 +194,11 @@ impl ClipboardWriter for DesktopClipboard {
             "clipboard_busy",
             "Clipboard is busy. Copy the saved result from history.",
         ))
+    }
+    async fn paste(&self) {
+        if let Some(s) = self.0.try_state::<AppState>() {
+            s.paste_target.paste().await;
+        }
     }
 }
 pub fn configuration_changed(app: &tauri::AppHandle) {
@@ -614,6 +622,9 @@ pub fn run() {
                 keys
             };
             let providers = Arc::new(Providers::new(keys.clone())?);
+            let connections = Some(providers.clone());
+            #[cfg(feature = "test-providers")]
+            let connections = connections.filter(|_| !crate::test_support::enabled());
             let streaming: Arc<dyn crate::realtime::StreamingProvider> = Arc::new(crate::realtime::Scribe { keys: keys.clone() });
             #[cfg(feature = "test-providers")]
             let streaming: Arc<dyn crate::realtime::StreamingProvider> = if crate::test_support::enabled() {
@@ -681,6 +692,7 @@ pub fn run() {
                 capture,
                 media,
                 keys,
+                connections,
                 wake: wake.clone(),
                 test: tests.clone(),
                 gate: Mutex::new(()),
@@ -698,6 +710,7 @@ pub fn run() {
                 shortcut_error: Mutex::new(None),
                 shortcut_editing: AtomicBool::new(false),
                 dock: Mutex::default(),
+                paste_target: Default::default(),
             });
             crate::mcp::desktop::start(app.handle().clone());
             crate::meetings::commands::start_worker(app.handle().clone(), meetings, meeting_provider);
@@ -849,6 +862,7 @@ pub fn run() {
             crate::meetings::commands::meeting_import,
             crate::meetings::commands::meeting_edit,
             crate::meetings::commands::meeting_copy,
+            crate::meetings::commands::meeting_copy_brief,
             crate::meetings::commands::meeting_download,
             crate::meetings::commands::meeting_delete,
             crate::meetings::commands::meeting_retention,

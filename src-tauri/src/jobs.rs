@@ -9,6 +9,9 @@ use std::sync::Arc;
 #[async_trait]
 pub trait ClipboardWriter: Send + Sync {
     async fn copy(&self, text: &str) -> Result<()>;
+    /// Paste what was just copied where the user stopped recording. Best effort: the text
+    /// is already on the clipboard, so a skipped paste is not a delivery failure.
+    async fn paste(&self) {}
 }
 pub trait Feedback: Send + Sync {
     fn changed(&self);
@@ -165,6 +168,8 @@ impl Worker {
         let raw = j.eligible && j.kind == "initial" && j.snapshot.copy_raw;
         let cleaned = j.snapshot.preset.is_some() && auto_copy(j);
         let attempted = if kind == "transcript" { raw } else { cleaned };
+        // Paste once, and only the last text this job will copy.
+        let paste = j.snapshot.paste_at_cursor && (kind != "transcript" || !cleaned);
         let mut cue = if kind == "transcript" {
             "transcribed"
         } else {
@@ -191,6 +196,9 @@ impl Worker {
                 duration_ms = started.elapsed().as_millis() as u64,
                 "clipboard_attempt_finished"
             );
+            if paste && j.delivery == "copied" {
+                self.clipboard.paste().await;
+            }
         } else if j.delivery != "copied" && j.delivery != "copy_failed" {
             j.delivery = "manual_only".into();
         }

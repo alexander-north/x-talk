@@ -134,10 +134,18 @@ impl TranscriptionProvider for TestProviders {
     async fn transcribe(
         &self,
         _: &PreparedAudio,
-        _: &Job,
+        job: &Job,
         _: &(dyn Fn(String) -> Result<()> + Send + Sync),
     ) -> Result<String> {
         tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        // Lets the native suite exercise recovery from a failed provider request.
+        if job.snapshot.transcription.prompt == "acceptance failure" {
+            return Err(AppError::new(
+                "transcribing",
+                "provider",
+                "Acceptance provider failure.",
+            ));
+        }
         Ok("Acceptance raw transcript.".into())
     }
 }

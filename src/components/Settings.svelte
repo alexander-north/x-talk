@@ -9,6 +9,10 @@
   import {
     providerNames,
     vocabularyCharge,
+    adoptKey,
+    providerList,
+    speechProviders,
+    textProviders,
     settingsSections,
     textDirty,
     thinkingLabel,
@@ -34,13 +38,15 @@
     write,
     refresh,
     guard,
+    initialSection = 'General',
   }: {
     snapshot: AppState;
     write: (change: SettingsChange) => Promise<Settings>;
     refresh: () => Promise<void>;
     guard: (action: () => void | Promise<void>) => void;
+    initialSection?: string;
   } = $props();
-  let section = $state('General');
+  let section = $state(untrack(() => initialSection));
   let saving = $state(0);
   let error = $state('');
   let saved = $state('');
@@ -76,13 +82,13 @@
   let transformDirty = $derived(!!draft && !!base && textDirty(draft, base));
   let shortcutDirty = $derived(JSON.stringify(shortcuts) !== JSON.stringify(settings.shortcuts));
   let contextDirty = $derived(context !== settings.transcription.prompt);
-  let configuredText = $derived(['openai', 'openrouter', 'anthropic'].filter((p) => snapshot.credentials[p]));
+  let configuredText = $derived(textProviders.filter((p) => snapshot.credentials[p]));
   let realtimeAvailable = $derived(
     realtimeProviders.includes(settings.transcription.provider) &&
       !!snapshot.credentials[settings.transcription.provider],
   );
   let configuredSpeech = $derived(
-    ['openai', 'openrouter', 'assemblyai', 'elevenlabs', 'deepgram'].filter((p) => snapshot.credentials[p]),
+    speechProviders.filter((p) => snapshot.credentials[p]),
   );
   $effect(() => {
     if (saved) {
@@ -138,7 +144,7 @@
     if (transformDirty && !(await saveTransformation())) return false;
     return true;
   }
-  function openSection(next: string) {
+  export function openSection(next: string) {
     guard(() => {
       section = next;
       key = '';
@@ -192,13 +198,25 @@
   async function saveKey(provider: string) {
     const value = key;
     key = '';
+    const adopt = adoptKey(provider, snapshot, context);
     if (
-      await task(async () => {
+      !(await task(async () => {
         await api.credential(provider, 'set', value);
         await refresh();
-      }, 'Key saved securely')
+      }, 'Key saved securely'))
     )
-      editingKey = null;
+      return;
+    editingKey = null;
+    // The first usable key should be enough to start; without this, dictation keeps asking
+    // for a key from whichever provider happened to be selected.
+    const uses = [];
+    if (adopt.speech && (await useSpeechProvider(provider))) uses.push('dictation');
+    if (adopt.text) {
+      providerChanged(provider);
+      await configQueue;
+      if (base?.provider === provider) uses.push('cleanup');
+    }
+    if (uses.length) saved = `Key saved. ${providerList([provider])} is now used for ${uses.join(' and ')}.`;
   }
   async function removeKey(provider: string) {
     key = '';
@@ -228,16 +246,21 @@
   }
   function speechProvider(provider: string) {
     guard(async () => {
-      const first = snapshot.models.find((m) => m.provider === provider && m.stage === 'transcription');
-      if (first) {
-        await change((s) => ({
-          ...s,
-          transcription_mode: realtimeProviders.includes(provider) ? s.transcription_mode : 'batch',
-          transcription: { provider, model: first.id, prompt: '', temperature: null },
-        }));
-        context = settings.transcription.prompt;
-      }
+      await useSpeechProvider(provider);
     });
+  }
+  async function useSpeechProvider(provider: string) {
+    const first = snapshot.models.find((m) => m.provider === provider && m.stage === 'transcription');
+    if (!first) return false;
+    const switched = await task(() =>
+      write((s) => ({
+        ...s,
+        transcription_mode: realtimeProviders.includes(provider) ? s.transcription_mode : 'batch',
+        transcription: { provider, model: first.id, prompt: '', temperature: null },
+      })),
+    );
+    context = settings.transcription.prompt;
+    return switched;
   }
   function speechModel(id: string) {
     guard(async () => {
@@ -393,7 +416,8 @@
     {:else if section === 'API Keys'}
       <p class="help">
         Keys are stored in {isMac ? 'your macOS login keychain' : 'Windows Credential Manager'}. Adding a key enables that provider in the model
-        pickers. OpenAI uses one key for speech and transformations.
+        pickers. One OpenAI or OpenRouter key covers both dictation and cleanup. Meetings need AssemblyAI and
+        OpenAI.
       </p>
       <div class="credential-list">
         {#each Object.entries(providerNames) as [provider, name]}
@@ -693,6 +717,22 @@
         Applies to new microphone recordings in this session. Imports, retries and resumed jobs are saved for
         manual copying.
       </p>
+      {#if !isMac}<label class="check"
+          ><input
+            type="checkbox"
+            checked={settings.paste_at_cursor}
+            disabled={!settings.copy_raw && !settings.copy_transformed}
+            onchange={(e) => {
+              const value = e.currentTarget.checked;
+              void change((s) => ({ ...s, paste_at_cursor: value }));
+            }}
+          />Paste automatically at cursor</label
+        >
+        <p class="help">
+          Pastes the finished text into the window you were using when you stopped recording. If you have
+          switched windows, or that window runs as administrator, the text stays on the clipboard. Needs
+          automatic copying.
+        </p>{/if}
       <h2>Event sounds</h2>
       <p class="hint">
         With automatic copying, each successful copy plays its completion sound. Failed copies use

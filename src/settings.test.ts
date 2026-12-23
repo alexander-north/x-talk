@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {settingsWriter,nextTheme,textDirty,vocabularyCharge} from './settings';
+import {adoptKey,missingKeys,missingMeetingKeys,settingsWriter,nextTheme,textDirty,vocabularyCharge} from './settings';
 import type {Settings,Transformation} from './types';
 it('shows the appropriate vocabulary price notice only for nonempty Scribe hints', () => {
   const routed = {provider: 'openrouter', context_field: 'keyterms'};
@@ -26,5 +26,25 @@ describe('settings persistence',()=>{
   expect(nextTheme(nextTheme(nextTheme('system')))).toBe('system');expect(nextTheme('system')).toBe('day');expect(nextTheme('day')).toBe('night');
   const base={system:'Clean',user:'{{input}}',model:'old'} as Transformation;
   expect(textDirty({...base,model:'new'},base)).toBe(false);expect(textDirty({...base,user:'Edit {{input}}'},base)).toBe(true);
+ });
+});
+describe('first-run setup',()=>{
+ const setup=(credentials:Record<string,boolean>,transform=false,prompt='')=>({credentials,settings:{transform,transcription:{provider:'openai',model:'m',prompt,temperature:null}},transformation:{provider:'openai'}});
+ it('names each provider that dictation needs once, and cleanup only when it is on',()=>{
+  expect(missingKeys(setup({}))).toEqual(['openai']);
+  expect(missingKeys(setup({},true))).toEqual(['openai']);
+  expect(missingKeys(setup({openai:true},true))).toEqual([]);
+  expect(missingKeys({...setup({openai:true}),transformation:{provider:'anthropic'}})).toEqual([]);
+  expect(missingKeys({...setup({openai:true},true),transformation:{provider:'anthropic'}})).toEqual(['anthropic']);
+  expect(missingMeetingKeys({openai:true})).toEqual(['assemblyai']);
+ });
+ it('starts using a first key without replacing a working provider or saved vocabulary',()=>{
+  expect(adoptKey('openrouter',setup({}),'')).toEqual({speech:true,text:true});
+  expect(adoptKey('elevenlabs',setup({}),'')).toEqual({speech:true,text:false});
+  expect(adoptKey('anthropic',setup({}),'')).toEqual({speech:false,text:true});
+  expect(adoptKey('openai',setup({}),'')).toEqual({speech:false,text:false});
+  expect(adoptKey('openrouter',setup({openai:true}),'')).toEqual({speech:false,text:false});
+  expect(adoptKey('openrouter',setup({},false,'Saved name'),'').speech).toBe(false);
+  expect(adoptKey('openrouter',setup({}),'Unsaved name').speech).toBe(false);
  });
 });

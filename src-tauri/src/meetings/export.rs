@@ -1,5 +1,5 @@
 use super::domain::*;
-use crate::domain::Result;
+use crate::domain::{AppError, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -212,4 +212,63 @@ pub fn json_with_detail(meeting: &Meeting, detailed: bool) -> Result<String> {
     }
     // Indentation adds no conversational information and costs clipboard space/tokens.
     Ok(serde_json::to_string(&value)?)
+}
+/// The current brief as plain text for an email, a document or a chat. Empty sections are
+/// left out, and evidence links stay in the JSON copy.
+pub fn brief_text(meeting: &Meeting) -> Result<String> {
+    let brief = meeting
+        .brief
+        .content
+        .as_ref()
+        .ok_or_else(|| AppError::input("This meeting has no brief to copy yet."))?;
+    // Provider text can contain line breaks, which would split a bullet.
+    let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut parts = vec![line(&meeting.title)];
+    if let Some(date) = &meeting.meeting_date {
+        let day = date.value.split('T').next().unwrap_or(&date.value);
+        parts[0].push_str(&format!("\n{day}"));
+    }
+    if meeting.brief_stale() {
+        parts.push("Note: the transcript or speakers changed after this brief was written.".into());
+    }
+    if !brief.summary.trim().is_empty() {
+        parts.push(brief.summary.trim().to_owned());
+    }
+    let texts = |items: &[Evidence]| items.iter().map(|i| line(&i.text)).collect::<Vec<_>>();
+    let actions = brief
+        .actions
+        .iter()
+        .map(|action| {
+            let details: Vec<String> = [
+                action.owner.as_deref().map(line),
+                action
+                    .due
+                    .as_deref()
+                    .map(|due| format!("due {}", line(due))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if details.is_empty() {
+                line(&action.text)
+            } else {
+                format!("{} ({})", line(&action.text), details.join(", "))
+            }
+        })
+        .collect();
+    for (heading, items) in [
+        ("Decisions", texts(&brief.decisions)),
+        ("Action items", actions),
+        ("Open questions", texts(&brief.open_questions)),
+        ("Topics", texts(&brief.topics)),
+        (
+            "Suggested follow-up questions",
+            brief.suggested_follow_ups.iter().map(|q| line(q)).collect(),
+        ),
+    ] {
+        if !items.is_empty() {
+            parts.push(format!("{heading}\n- {}", items.join("\n- ")));
+        }
+    }
+    Ok(parts.join("\n\n"))
 }

@@ -5,6 +5,7 @@
   import { duration, message } from '../../ipc';
   import { notify } from '../../notifications';
   import { isMac } from '../../platform';
+  import type { MeetingSources } from '../../types';
   $effect(() => {
     if (error) notify(error, true);
   });
@@ -16,12 +17,19 @@
     compact = false,
     dictating = false,
     openMeeting,
+    sources,
+    dictationMicrophone = null,
+    saveSources,
     busy = $bindable(false),
   }: {
     visible?: boolean;
     compact?: boolean;
     dictating?: boolean;
     openMeeting: (id: string) => void;
+    /** Saved choices; undefined until the application state loads. */
+    sources?: MeetingSources;
+    dictationMicrophone?: string | null;
+    saveSources: (sources: MeetingSources) => Promise<unknown>;
     busy?: boolean;
   } = $props();
   let error = $state(''),
@@ -41,7 +49,7 @@
       await meetings.start({
         microphone,
         system,
-        microphone_device: microphoneDevice || null,
+        microphone_device: activeMicrophone || null,
         output_device: outputDevice || null,
       });
   }
@@ -52,17 +60,46 @@
     if (visible)
       void meetings
         .devices()
-        .then((value) => (devices = value))
+        .then((value) => {
+          devices = value;
+          listed = true;
+        })
         .catch((e) => notify(message(e), true));
   });
   let microphone = $state(true),
     system = $state(true),
-    microphoneDevice = $state(''),
+    microphoneDevice = $state<string | null>(null),
     outputDevice = $state('');
+  let restored = $state(false);
+  $effect(() => {
+    if (!sources || restored) return;
+    ({ microphone, system, microphone_device: microphoneDevice } = sources);
+    outputDevice = sources.output_device ?? '';
+    restored = true;
+  });
+  const activeMicrophone = $derived(microphoneDevice ?? dictationMicrophone ?? '');
+  // The dropdown needs a value of its own for "same as dictation".
+  const FOLLOW = 'follow-dictation';
+  const missing = (list: { id: string }[], id: string) => !!id && listed && !list.some((d) => d.id === id);
+  const deviceName = (id: string) =>
+    !id
+      ? isMac
+        ? 'System default microphone'
+        : 'Windows default microphone'
+      : (devices.microphones.find((d) => d.id === id)?.name ?? (listed ? 'not connected' : 'loading…'));
+  function remember() {
+    void saveSources({
+      microphone,
+      system,
+      microphone_device: microphoneDevice,
+      output_device: outputDevice || null,
+    }).catch((e) => notify(message(e), true));
+  }
   let devices = $state<{
     microphones: { id: string; name: string }[];
     outputs: { id: string; name: string }[];
   }>({ microphones: [], outputs: [] });
+  let listed = $state(false);
   let dialog = $state<HTMLDialogElement>();
   $effect(() => {
     if (discard && dialog && !dialog.open) dialog.showModal();
@@ -85,7 +122,7 @@
         monitor = await meetings.monitor({
           microphone,
           system,
-          microphone_device: microphoneDevice || null,
+          microphone_device: activeMicrophone || null,
           output_device: outputDevice || null,
         });
       } catch (e) {
@@ -105,10 +142,12 @@
   async function changeDevice(isMicrophone: boolean, event: Event) {
     const select = event.currentTarget as HTMLSelectElement;
     const next = select.value,
-      previous = isMicrophone ? microphoneDevice : outputDevice;
-    if (!$captureStatus?.active || (await run(() => meetings.changeDevice(isMicrophone, next || null)))) {
-      if (isMicrophone) microphoneDevice = next;
+      previous = isMicrophone ? (microphoneDevice ?? FOLLOW) : outputDevice;
+    const device = isMicrophone && next === FOLLOW ? dictationMicrophone : next;
+    if (!$captureStatus?.active || (await run(() => meetings.changeDevice(isMicrophone, device || null)))) {
+      if (isMicrophone) microphoneDevice = next === FOLLOW ? null : next;
       else outputDevice = next;
+      remember();
     } else select.value = previous;
   }
   async function run(work: () => Promise<unknown>) {
@@ -130,6 +169,7 @@
   const capturing = $derived(!!$captureStatus?.active);
   const previewing = $derived(
     visible &&
+      restored &&
       windowVisible &&
       !compact &&
       !dictating &&
@@ -230,16 +270,20 @@
             ><input
               type="checkbox"
               bind:checked={microphone}
+              onchange={remember}
               disabled={!!$captureStatus.id || busy}
             />Microphone</label
           ><select
-            value={microphoneDevice}
+            value={microphoneDevice ?? FOLLOW}
             onchange={(event) => changeDevice(true, event)}
             disabled={!microphone || $captureStatus.finalizing || busy}
             aria-label="Meeting microphone"
-            ><option value="">{isMac ? 'System default microphone' : 'Windows default microphone'}</option>{#each devices.microphones as d}<option
-                value={d.id}>{d.name}</option
-              >{/each}</select
+            ><option value={FOLLOW}>Same as dictation · {deviceName(dictationMicrophone ?? '')}</option><option
+              value="">{deviceName('')}</option
+            >{#each devices.microphones as d}<option value={d.id}>{d.name}</option
+              >{/each}{#if missing(devices.microphones, microphoneDevice ?? '')}<option value={microphoneDevice}
+                >Saved microphone · not connected</option
+              >{/if}</select
           >
           {#if $captureStatus.active && $captureStatus.microphone}<button
               aria-pressed={$captureStatus.microphone_muted}
@@ -255,7 +299,7 @@
         </div>
         <div class="source-row">
           <label class="check"
-            ><input type="checkbox" bind:checked={system} disabled={!!$captureStatus.id || busy} />System
+            ><input type="checkbox" bind:checked={system} onchange={remember} disabled={!!$captureStatus.id || busy} />System
             audio</label
           ><select
             value={outputDevice}
@@ -264,7 +308,9 @@
             aria-label="Meeting system output"
             ><option value="">{isMac ? 'System default output' : 'Windows default output'}</option>{#each devices.outputs as d}<option value={d.id}
                 >{d.name}</option
-              >{/each}</select
+              >{/each}{#if missing(devices.outputs, outputDevice)}<option value={outputDevice}
+                >Saved output · not connected</option
+              >{/if}</select
           >
           {#if $captureStatus.active && $captureStatus.system}<button
               aria-pressed={$captureStatus.system_muted}
@@ -332,7 +378,7 @@
 
 <style>
   .compact .responsibility {
-    font-size: 10px;
+    font-size: 11px;
     margin: 0;
     max-width: 260px;
   }
@@ -407,7 +453,7 @@
     margin: 0;
   }
   .compact .recording-focus .responsibility {
-    font-size: 10px;
+    font-size: 11px;
     width: min(260px, 90cqw);
   }
   .meeting-complete-actions {

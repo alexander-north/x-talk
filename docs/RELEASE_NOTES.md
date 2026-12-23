@@ -1,3 +1,16 @@
+# Fewer steps, fewer surprises
+
+- **Unsaved edits are safe.** Closing the recording editor or leaving a meeting with unsaved text now asks before discarding it.
+- **Easier setup.** The recorder tells you when an API key is missing and takes you there. The first key you add is used right away.
+- **Meetings remember your devices.** Your microphone, system audio and output choices are kept. Meetings use your dictation microphone until you pick another.
+- **Retry from the recorder** when a dictation fails, with a note that a charge may apply.
+- **Compact view remembers your window.** The full and compact windows each keep their own size and position.
+- **Drop an audio file on the recorder** to transcribe it. Your recording shortcut also works while the file picker is open.
+- **Paste automatically at cursor** (Windows, off by default): turn it on in Settings → Delivery and Sounds to have finished text pasted into the window you were using when you stopped recording.
+- **Copy brief** puts a meeting brief on the clipboard as readable text for an email or document.
+- **Slightly faster cleanup.** x-talk connects to your provider while you speak, which saves about a tenth of a second after you stop. Most of the remaining wait is the provider's own processing.
+- Navigation icons have labels, and the smallest text is larger.
+
 # Search your conversations
 
 - **Meetings** now searches the entire transcript and current brief. Select a speaker and time in the results to jump to that part of the conversation.
