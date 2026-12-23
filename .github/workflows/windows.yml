@@ -44,7 +44,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
       - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
       - run: scripts/build-media.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: media
           if-no-files-found: error
@@ -52,7 +52,7 @@ jobs:
             src-tauri/binaries/*.exe
             src-tauri/binaries/FFmpeg-LICENSE.txt
             src-tauri/binaries/NOTICE.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffmpeg-source
           include-hidden-files: true
@@ -160,7 +160,7 @@ jobs:
           Copy-Item src-tauri/target/debug/x-talk.exe .tmp/acceptance/x-talk.exe
           Copy-Item src-tauri/binaries/* .tmp/acceptance/binaries/
           Copy-Item LICENSE,NOTICE .tmp/acceptance/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: acceptance-build
           include-hidden-files: true
@@ -176,13 +176,13 @@ jobs:
           if ($env:RELEASE_TAG) { $updater = @('--updater') }
           python scripts/release.py windows @updater --tag "v$version" --installer "src-tauri/target/release/bundle/nsis/x-talk_${version}_x64-setup.exe" --ffmpeg-source .tmp/media-build/ffmpeg-8.0.1.tar.xz --output .tmp/release-assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: x-talk-windows-x64
           include-hidden-files: true
           if-no-files-found: error
           path: .tmp/release-assets/*
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-guard-evidence
@@ -303,7 +303,7 @@ jobs:
           }
       - name: Upload non-sensitive test evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-test-evidence
           include-hidden-files: true
@@ -365,7 +365,7 @@ jobs:
         run: bash scripts/build-media.sh
       - name: Keep media build evidence
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: media-macos-aarch64
           include-hidden-files: true
@@ -425,7 +425,7 @@ jobs:
           updater=()
           if [ -n "$RELEASE_TAG" ]; then updater=(--updater); fi
           python scripts/release.py macos "${updater[@]}" --tag "v$version" --dmg "src-tauri/target/release/bundle/dmg/x-talk_${version}_aarch64.dmg" --app-archive "src-tauri/target/release/bundle/macos/x-talk_${version}_aarch64.app.tar.gz" --media-manifest src-tauri/binaries/media-build.json --output .tmp/release-assets
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: x-talk-macos-aarch64
           include-hidden-files: true
