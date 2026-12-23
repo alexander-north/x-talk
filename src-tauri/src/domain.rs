@@ -302,6 +302,26 @@ pub struct Shortcuts {
     pub toggle: String,
     pub cancel: String,
 }
+/// Sources the meeting recorder starts with, kept between recordings and restarts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeetingSources {
+    pub microphone: bool,
+    pub system: bool,
+    /// `None` follows the dictation microphone; an empty string is the system default.
+    pub microphone_device: Option<String>,
+    /// `None` is the system default output.
+    pub output_device: Option<String>,
+}
+impl Default for MeetingSources {
+    fn default() -> Self {
+        Self {
+            microphone: true,
+            system: true,
+            microphone_device: None,
+            output_device: None,
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -316,6 +336,11 @@ pub struct Settings {
     pub silence_removal: bool,
     pub copy_raw: bool,
     pub copy_transformed: bool,
+    /// Also paste the automatically copied result where the user was typing.
+    #[serde(default)]
+    pub paste_at_cursor: bool,
+    #[serde(default)]
+    pub meeting_sources: MeetingSources,
     pub sounds: Sounds,
     pub keep_audio: Option<u32>,
     pub theme: String,
@@ -357,6 +382,8 @@ impl Default for Settings {
             silence_removal: false,
             copy_raw: true,
             copy_transformed: true,
+            paste_at_cursor: false,
+            meeting_sources: MeetingSources::default(),
             sounds: Sounds {
                 started: true,
                 stopped: true,
@@ -474,6 +501,8 @@ pub struct Snapshot {
     pub silence_removal: bool,
     pub copy_raw: bool,
     pub copy_transformed: bool,
+    #[serde(default)]
+    pub paste_at_cursor: bool,
 }
 impl Snapshot {
     pub fn capture(s: &Settings, p: Preset) -> Self {
@@ -486,6 +515,7 @@ impl Snapshot {
             silence_removal: s.silence_removal,
             copy_raw: s.copy_raw,
             copy_transformed: s.copy_transformed,
+            paste_at_cursor: s.paste_at_cursor,
         }
     }
 }

@@ -33,7 +33,7 @@ Windows x64 · macOS 14.2+ on Apple Silicon (new) · English speech
 1. **Install it.** From the [latest release](https://github.com/alexander-north/x-talk/releases/latest), get the `x64-setup.exe` file for Windows or the `aarch64.dmg` file for Mac.
 2. **Add a key.** Open **Settings → API Keys**. If you're not sure which provider to use, start with OpenAI: it's already selected, and one key covers dictation and cleanup.
 3. **Talk.** Press **Ctrl+Alt+Space** (**Control+Option+Space** on a Mac), speak, and press it again.
-4. **Paste.** Your transcript is on the clipboard.
+4. **Paste.** Your transcript is on the clipboard. On Windows, **Settings → Delivery and Sounds → Paste automatically at cursor** can do this step for you.
 
 For cleanup, turn on **Settings → Transformation**. Meetings need an AssemblyAI key and an OpenAI key. The [guide](https://alexander-north.github.io/x-talk/guide/) covers these, live preview, shortcuts and troubleshooting.
 

@@ -4,6 +4,7 @@ use crate::{
     credentials::PROVIDERS,
     domain::*,
     media::MediaProcessor,
+    window_layout::{Layout, Layouts, Screen},
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -258,12 +259,43 @@ pub async fn do_capture(app: &tauri::AppHandle, action: &str) -> Result<()> {
             }
         };
         let starting = matches!(&command, Action::Start { .. }) && !active;
+        if matches!(&command, Action::Stop) && active {
+            s.paste_target.remember();
+        } else {
+            s.paste_target.clear();
+        }
         if starting {
             s.cues.begin_capture();
         }
+        let connect = match &command {
+            Action::Start { snapshot, .. } => snapshot
+                .preset
+                .iter()
+                .map(|p| p.provider.clone())
+                .chain(
+                    (snapshot.transcription_mode == TranscriptionMode::Batch)
+                        .then(|| snapshot.transcription.provider.clone()),
+                )
+                .collect(),
+            // Idle connections close during a long recording; reopen cleanup's while the
+            // recording is being transcribed.
+            Action::Stop if active => s
+                .store
+                .snapshot()
+                .ok()
+                .and_then(|snapshot| snapshot.preset)
+                .map(|p| vec![p.provider])
+                .unwrap_or_default(),
+            _ => vec![],
+        };
         let result = s.capture.action(command);
         if starting && result.is_err() {
             s.cues.idle();
+        }
+        if let (Ok(_), false, Some(connections)) =
+            (&result, connect.is_empty(), s.connections.clone())
+        {
+            tauri::async_runtime::spawn(async move { connections.connect(&connect).await });
         }
         result
     })
@@ -277,60 +309,95 @@ pub async fn history(app: tauri::AppHandle, offset: u32) -> Result<Vec<Entry>> {
 pub async fn entry(app: tauri::AppHandle, id: String) -> Result<Entry> {
     blocking(move || app.state::<AppState>().store.entry(&id)).await
 }
+const IMPORT_TYPES: [&str; 5] = ["wav", "mp3", "m4a", "aac", "flac"];
+fn import_type(path: &std::path::Path) -> Option<&'static str> {
+    let found = path.extension()?.to_str()?;
+    IMPORT_TYPES
+        .into_iter()
+        .find(|known| known.eq_ignore_ascii_case(found))
+}
+#[test]
+fn dropped_files_must_be_a_supported_audio_type() {
+    let kind = |name: &str| import_type(std::path::Path::new(name));
+    assert_eq!(kind("note.WAV"), Some("wav"));
+    assert_eq!(kind("folder.mp3/note.flac"), Some("flac"));
+    for name in ["clip.mp4", "note", "archive.wav.zip", ""] {
+        assert_eq!(kind(name), None);
+    }
+}
+/// Checks that an import could start now, without holding anything.
+fn import_snapshot(s: &AppState) -> Result<Snapshot> {
+    if s.shutting_down.load(Ordering::Acquire) {
+        return Err(AppError::input(
+            "Application is closing or installing an update.",
+        ));
+    }
+    ensure_idle(s)?;
+    let snapshot = s.store.snapshot()?;
+    s.keys.exists(&snapshot.transcription.provider)?;
+    if let Some(p) = &snapshot.preset {
+        s.keys.exists(&p.provider)?;
+    }
+    Ok(snapshot)
+}
+/// Imports `path` (a dropped file), or asks for one. Nothing is reserved while the picker is
+/// open, so the recording shortcut keeps working until a file is chosen.
 #[tauri::command]
-pub async fn import_audio(app: tauri::AppHandle) -> Result<()> {
-    tracing::info!("import_requested");
+pub async fn import_audio(app: tauri::AppHandle, path: Option<String>) -> Result<()> {
+    tracing::info!(dropped = path.is_some(), "import_requested");
     let reservation = id();
     let app2 = app.clone();
     let reserve = reservation.clone();
-    let (snapshot, source) = blocking(move || {
+    let admitted = blocking(move || {
         let s = app2.state::<AppState>();
-        let snapshot;
-        {
-            let _gate = s
-                .gate
+        let locked = || {
+            s.gate
                 .lock()
-                .map_err(|_| AppError::input("Application busy."))?;
-            if s.shutting_down.load(Ordering::Acquire) {
-                return Err(AppError::input(
-                    "Application is closing or installing an update.",
-                ));
+                .map_err(|_| AppError::input("Application busy."))
+        };
+        let source = match path {
+            Some(path) => {
+                let path = std::path::PathBuf::from(path);
+                if import_type(&path).is_none() {
+                    return Err(AppError::input(
+                        "Drop a WAV, MP3, M4A, AAC or FLAC file. To import a video, switch to Meeting.",
+                    ));
+                }
+                Some(path)
             }
-            ensure_idle(&s)?;
-            snapshot = s.store.snapshot()?;
-            s.keys.exists(&snapshot.transcription.provider)?;
-            if let Some(p) = &snapshot.preset {
-                s.keys.exists(&p.provider)?;
+            None => {
+                {
+                    let _gate = locked()?;
+                    import_snapshot(&s)?;
+                }
+                app2.dialog()
+                    .file()
+                    .add_filter("Audio", &IMPORT_TYPES)
+                    .blocking_pick_file()
+                    .and_then(|p| p.into_path().ok())
             }
-            s.store.reserve(&reserve)?;
-            s.import_cancel.store(false, Ordering::Release);
-            s.importing.store(true, Ordering::Release);
-            changed(&app2);
-        }
-        let selected = app2
-            .dialog()
-            .file()
-            .add_filter("Audio", &["wav", "mp3", "m4a", "aac", "flac"])
-            .blocking_pick_file();
-        let path = selected.and_then(|p| p.into_path().ok());
-        Ok((snapshot, path))
+        };
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        // A recording may have started, or settings changed, while the picker was open.
+        let _gate = locked()?;
+        let snapshot = import_snapshot(&s)?;
+        s.store.reserve(&reserve)?;
+        s.import_cancel.store(false, Ordering::Release);
+        s.importing.store(true, Ordering::Release);
+        changed(&app2);
+        Ok(Some((snapshot, source)))
     })
     .await?;
+    let Some((snapshot, source)) = admitted else {
+        return Ok(());
+    };
     let s = app.state::<AppState>();
     let result: Result<()> = tokio::select! { result = async {
-        let Some(source) = source else { return Ok(()) };
         use tokio::io::AsyncReadExt;
         let _ = s.media.probe(&source).await?;
-        let source_ext = source
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("audio")
-            .to_ascii_lowercase();
-        let ext = if ["wav", "mp3", "m4a", "aac", "flac"].contains(&source_ext.as_str()) {
-            source_ext.as_str()
-        } else {
-            "audio"
-        };
+        let ext = import_type(&source).unwrap_or("audio");
         let relative = format!("audio/{reservation}.{ext}");
         let dest = s.store.path(&relative)?;
         let part = s
@@ -1003,24 +1070,82 @@ pub fn pause_playback(app: tauri::AppHandle, id: String, paused: bool) -> Result
     changed(&app);
     Ok(())
 }
+fn window_layout(window: &tauri::WebviewWindow, maximized: bool) -> tauri::Result<Layout> {
+    let (position, size) = (window.outer_position()?, window.inner_size()?);
+    Ok(Layout {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized,
+    })
+}
+/// Switches the window and returns the mode it is now in, "compact" or "full". "current"
+/// only reports it.
 #[tauri::command]
-pub async fn window_mode(app: tauri::AppHandle, mode: String) -> Result<()> {
+pub async fn window_mode(app: tauri::AppHandle, mode: String) -> Result<String> {
     blocking(move || {
+        if !["compact", "full", "fullscreen", "current"].contains(&mode.as_str()) {
+            return Err(AppError::input("Unsupported window mode."));
+        }
         let window = app
             .get_webview_window("main")
             .ok_or_else(|| AppError::input("Window unavailable."))?;
-        let change = || -> tauri::Result<()> {
-            if mode == "fullscreen" {
-                return window.set_fullscreen(!window.is_fullscreen()?);
-            }
-            window.set_fullscreen(false)?;
-            window.unmaximize()?;
-            window.set_min_size(Some(tauri::LogicalSize::new(380., 360.)))?;
-            let (width, height): (f64, f64) = if mode == "compact" {
-                (420., 380.)
-            } else {
-                (1100., 780.)
+        let root = app.state::<AppState>().store.root.clone();
+        let change = || -> tauri::Result<Layouts> {
+            let mut layouts = match Layouts::load(&root) {
+                Some(layouts) => layouts,
+                None => {
+                    // Before layouts were saved, only the window size told the modes apart.
+                    let size = window
+                        .inner_size()?
+                        .to_logical::<f64>(window.scale_factor()?);
+                    Layouts {
+                        compact: size.width <= 500. && size.height <= 450.,
+                        ..Default::default()
+                    }
+                }
             };
+            if mode == "current" {
+                return Ok(layouts);
+            }
+            if mode == "fullscreen" {
+                window.set_fullscreen(!window.is_fullscreen()?)?;
+                return Ok(layouts);
+            }
+            let compact = mode == "compact";
+            // macOS animates out of full screen, so its size is not yet meaningful here.
+            let settling = cfg!(target_os = "macos") && window.is_fullscreen()?;
+            window.set_fullscreen(false)?;
+            let maximized = window.is_maximized()?;
+            window.unmaximize()?;
+            let leaving = if settling {
+                None
+            } else {
+                Some(window_layout(&window, maximized)?)
+            };
+            let saved = layouts.switch(compact, leaving);
+            let screens: Vec<Screen> = window
+                .available_monitors()?
+                .iter()
+                .map(|m| Screen {
+                    x: m.position().x,
+                    y: m.position().y,
+                    width: m.size().width,
+                    height: m.size().height,
+                })
+                .collect();
+            window.set_min_size(Some(tauri::LogicalSize::new(380., 360.)))?;
+            if let Some(saved) = saved.filter(|saved| saved.reachable(&screens)) {
+                // Move first: a display with another scale factor resizes the window.
+                window.set_position(tauri::PhysicalPosition::new(saved.x, saved.y))?;
+                window.set_size(tauri::PhysicalSize::new(saved.width, saved.height))?;
+                if saved.maximized {
+                    window.maximize()?;
+                }
+                return Ok(layouts);
+            }
+            let (width, height): (f64, f64) = if compact { (420., 380.) } else { (1100., 780.) };
             let (width, height) = if let Some(monitor) = window.current_monitor()? {
                 let bounds = monitor.size().to_logical::<f64>(monitor.scale_factor());
                 (
@@ -1031,14 +1156,18 @@ pub async fn window_mode(app: tauri::AppHandle, mode: String) -> Result<()> {
                 (width, height)
             };
             window.set_size(tauri::LogicalSize::new(width, height))?;
-            window.center()
+            window.center()?;
+            Ok(layouts)
         };
-        if !["compact", "full", "fullscreen"].contains(&mode.as_str()) {
-            return Err(AppError::input("Unsupported window mode."));
+        let layouts = change().map_err(|_| AppError::input("Could not change the window size."))?;
+        if ["compact", "full"].contains(&mode.as_str()) {
+            // The window has already changed; failing to remember it is not worth an error.
+            if layouts.save(&root).is_err() {
+                tracing::warn!("window_layout_save_failed");
+            }
+            tracing::info!(mode, "window_mode_changed");
         }
-        change().map_err(|_| AppError::input("Could not change the window size."))?;
-        tracing::info!(mode, "window_mode_changed");
-        Ok(())
+        Ok(if layouts.compact { "compact" } else { "full" }.into())
     })
     .await
 }

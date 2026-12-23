@@ -144,6 +144,21 @@ impl Providers {
             keys,
         })
     }
+    /// Opens connections ahead of a request, so the wait after Stop does not include the
+    /// handshake. The request is free: it carries no key, text or audio, and its answer is
+    /// ignored. Failure only means that the real request connects for itself.
+    pub async fn connect(&self, providers: &[String]) {
+        let mut origins: Vec<_> = providers.iter().filter_map(|p| origin(p)).collect();
+        origins.sort_unstable();
+        origins.dedup();
+        futures_util::future::join_all(origins.into_iter().map(|url| self.open(url))).await;
+    }
+    async fn open(&self, url: &str) {
+        // HEAD has no body, so the connection is reusable as soon as the headers arrive.
+        let request = self.client.head(url).timeout(Duration::from_secs(10));
+        let connected = request.send().await.is_ok();
+        tracing::info!(connected, "provider_connection_opened");
+    }
     pub(crate) async fn json(&self, req: RequestBuilder, stage: &str) -> Result<Value> {
         self.json_limit(req, stage, 8 * 1024 * 1024).await
     }
@@ -486,6 +501,17 @@ pub fn extract_transcript(v: &Value, provider: &str) -> Result<String> {
     }
     Ok(text.to_owned())
 }
+fn origin(provider: &str) -> Option<&'static str> {
+    match provider {
+        "openai" => Some("https://api.openai.com/"),
+        "openrouter" => Some("https://openrouter.ai/"),
+        "anthropic" => Some("https://api.anthropic.com/"),
+        "elevenlabs" => Some("https://api.elevenlabs.io/"),
+        "deepgram" => Some("https://api.deepgram.com/"),
+        "assemblyai" => Some("https://api.assemblyai.com/"),
+        _ => None,
+    }
+}
 /// The OpenAI Responses endpoint for providers that speak it; `None` means Anthropic Messages.
 fn responses_endpoint(provider: &str) -> Option<&'static str> {
     match provider {
@@ -790,6 +816,38 @@ mod transport_tests {
             socket.write_all(response.as_bytes()).await.unwrap();
         });
         format!("http://{address}")
+    }
+    #[tokio::test]
+    async fn an_early_connection_carries_no_key_and_is_reused_by_the_request() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        // One accepted connection serves both requests; a second one would never be answered.
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut seen = Vec::new();
+            for answer in [
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+            ] {
+                let mut bytes = [0; 4096];
+                let read = socket.read(&mut bytes).await.unwrap();
+                seen.push(String::from_utf8_lossy(&bytes[..read]).to_lowercase());
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+            seen
+        });
+        let p = Providers::new(Arc::new(Keys)).unwrap();
+        p.open(&url).await;
+        let request = p.client.post(&url).bearer_auth("test-key");
+        let request = request.timeout(Duration::from_secs(5));
+        p.json(request, "transforming").await.unwrap();
+        let seen = server.await.unwrap();
+        assert!(seen[0].starts_with("head / ") && !seen[0].contains("test-key"));
+        assert!(seen[1].starts_with("post / ") && seen[1].contains("test-key"));
+        for provider in crate::credentials::PROVIDERS {
+            assert!(origin(provider).is_some_and(|url| url.starts_with("https://")));
+        }
     }
     #[test]
     fn identifies_credit_failure_and_redacts_key() {

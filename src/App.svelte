@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
+  import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { api, message } from './ipc';
   import { updateStatus } from './updates';
   import type { UpdateStatus } from './types';
-  import type { AppState, Entry, Job, Playback } from './types';
+  import type { AppState, Entry, Playback } from './types';
   import Icon from './components/Icon.svelte';
   import Recorder from './components/Recorder.svelte';
   import Meetings from './components/meetings/Meetings.svelte';
@@ -15,7 +16,9 @@
   import CopyButton from './components/CopyButton.svelte';
   import OriginalText from './components/OriginalText.svelte';
   import SettingsView from './components/Settings.svelte';
-  import { settingsWriter, nextTheme } from './settings';
+  import { settingsWriter, nextTheme, missingKeys, missingMeetingKeys, providerList } from './settings';
+  import { recovery } from './recorder-state';
+  import { recordingDirty } from './drafts';
   import { refreshQueue } from './refresh';
   import ToastHost from './components/ToastHost.svelte';
   import RecordingOutline from './components/RecordingOutline.svelte';
@@ -46,6 +49,10 @@
   let captureBusy = $state(false);
   let loading = $state(true);
   let settingsView = $state<SettingsView>();
+  let settingsSection = $state('General');
+  let meetingsView = $state<Meetings>();
+  let importing = $state(false);
+  let dropping = $state(false);
   let pendingAction: (() => void | Promise<void>) | null = null;
   let confirm = $state<
     'delete' | 'clear' | 'quit' | 'discard' | 'edit' | 'text' | 'unsaved' | 'retry' | null
@@ -54,6 +61,8 @@
   let transcript = $state('');
   let textKind = $state<'transcript' | 'transformed'>('transcript');
   let dialog = $state<HTMLDialogElement>();
+  let closingEdit = $state(false);
+  const editDirty = $derived(confirm === 'edit' && recordingDirty(selected, title, transcript));
   let clock = $state(Date.now());
   let refreshKey = $state(0);
   let compact = $state(false);
@@ -70,6 +79,9 @@
   let latestJob = $derived(
     snapshot?.jobs.filter((j) => j.entry_id === latest?.id).sort((a, b) => b.seq - a.seq)[0],
   );
+  let recover = $derived(latestJob ? recovery(latestJob, latest) : null);
+  let missing = $derived(snapshot ? missingKeys(snapshot) : []);
+  let missingForMeetings = $derived(snapshot ? missingMeetingKeys(snapshot.credentials) : []);
   let editPending = $derived(
     snapshot?.jobs.some(
       (j) =>
@@ -188,26 +200,56 @@
     },
   );
   function guard(action: () => void | Promise<void>) {
-    if (settingsView?.isDirty()) {
+    if (editDirty) closingEdit = true;
+    else if (settingsView?.isDirty() || meetingsView?.isDirty()) {
       pendingAction = action;
       confirm = 'unsaved';
     } else void action();
   }
   async function continueNavigation(save: boolean) {
     error = '';
-    if (save && !(await settingsView?.saveAll())) {
-      error = 'Could not save your changes. Keep editing to review the highlighted settings error.';
+    const editor = settingsView ?? meetingsView;
+    if (save && !(await editor?.saveAll())) {
+      error = 'Could not save your changes. Keep editing to fix the problem.';
       return;
     }
-    if (!save) settingsView?.discardAll();
+    if (!save) editor?.discardAll();
     const action = pendingAction;
     pendingAction = null;
     confirm = null;
     await action?.();
   }
-  function jobLabel(job: Job) {
-    if (job.status === 'unknown') return 'Response lost · retry may incur another charge';
-    return job.status === 'running' ? job.stage : job.status;
+  /** Escape, the close button and the backdrop must not drop typed text without asking. */
+  function dismiss(event?: Event) {
+    if (!editDirty) {
+      confirm = null;
+      return;
+    }
+    event?.preventDefault();
+    closingEdit = true;
+    // A repeated Escape closes the dialog even though its cancel event was refused.
+    if (dialog && !dialog.open) dialog.showModal();
+  }
+  function recoverLatest() {
+    const job = latestJob,
+      entry = latest;
+    if (!job || !entry || !recover?.action) return;
+    if (recover.action === 'resume') void run(() => api.recover([job.id], false));
+    else if (recover.action === 'transform') void run(() => api.retry(entry, 'transform'));
+    else retryTranscription(entry);
+  }
+  async function importAudio(path: string | null = null) {
+    if (importing) return;
+    importing = true;
+    error = '';
+    try {
+      await api.import(path);
+      await refresh();
+    } catch (e) {
+      error = message(e);
+    } finally {
+      importing = false;
+    }
   }
   async function navigate(next: string) {
     if (compact && next !== 'record') {
@@ -217,13 +259,19 @@
     view = next;
     if (next === 'settings') await refresh();
   }
-  function go(next: string) {
+  function openKeys() {
+    if (view === 'settings') settingsView?.openSection('API Keys');
+    else go('settings', 'API Keys');
+  }
+  function go(next: string, section = 'General') {
     guard(() => {
       meetingId = null;
+      settingsSection = section;
       return navigate(next);
     });
   }
-  async function setMode(next: string) {
+  type WindowMode = 'compact' | 'full' | 'fullscreen';
+  async function setMode(next: WindowMode) {
     if (await run(() => api.windowMode(next))) {
       if (next === 'fullscreen') fullscreen = !fullscreen;
       else {
@@ -233,7 +281,7 @@
       }
     }
   }
-  function mode(next: string) {
+  function mode(next: WindowMode) {
     if (next === 'compact') guard(() => setMode(next));
     else void setMode(next);
   }
@@ -244,6 +292,7 @@
     selected = entry;
     title = entry.title;
     transcript = entry.transcript ?? '';
+    closingEdit = false;
     confirm = 'edit';
   }
   function remove(entry: Entry) {
@@ -262,7 +311,11 @@
     confirm = 'text';
   }
   onMount(() => {
-    compact = innerWidth <= 500 && innerHeight <= 450;
+    void api
+      .windowMode('current')
+      .then((current) => (compact = current === 'compact'))
+      .catch(() => (compact = innerWidth <= 500 && innerHeight <= 450));
+    const canDrop = () => view === 'record' && recorderMode === 'dictation' && !confirm && !meetingImport;
     const media = matchMedia('(prefers-color-scheme: dark)');
     prefersDark = media.matches;
     const changed = (e: MediaQueryListEvent) => (prefersDark = e.matches);
@@ -272,6 +325,12 @@
       .then(updateStatus.set)
       .catch(() => undefined);
     const subscriptions = [
+      getCurrentWebview().onDragDropEvent(({ payload }) => {
+        dropping = canDrop() && (payload.type === 'enter' || payload.type === 'over');
+        if (payload.type !== 'drop' || !canDrop()) return;
+        if (payload.paths.length !== 1) notify('Drop one audio file at a time.', true);
+        else void importAudio(payload.paths[0]);
+      }),
       listen<number[]>('capture-spectrum', (e) => (spectrum = e.payload)),
       listen<UpdateStatus>('update-changed', (e) => updateStatus.set(e.payload)),
       listen('state-changed', refreshProgress),
@@ -326,7 +385,7 @@
       aria-label="Recorder"
       title="Recorder"
       aria-current={view === 'record' ? 'page' : undefined}
-      ><Heart {recording} size={36} />{#if recording}<RecordingOutline />{/if}</button
+      ><Heart {recording} size={36} />{#if recording}<RecordingOutline />{/if}<span class="rail-label">Recorder</span></button
     >
     <div class="rail-divider"></div>
     <button
@@ -335,7 +394,7 @@
       onclick={() => go('recordings')}
       aria-label="Transcripts"
       title="Transcripts"
-      aria-current={view === 'recordings' ? 'page' : undefined}><Icon name="list" /></button
+      aria-current={view === 'recordings' ? 'page' : undefined}><Icon name="list" /><span class="rail-label">Transcripts</span></button
     >
     <button
       class="rail-button"
@@ -343,7 +402,7 @@
       onclick={() => go('meetings')}
       aria-label="Meetings"
       title="Meetings"
-      aria-current={view === 'meetings' ? 'page' : undefined}><Icon name="grid" /></button
+      aria-current={view === 'meetings' ? 'page' : undefined}><Icon name="grid" /><span class="rail-label">Meetings</span></button
     >
     <button
       class="rail-button"
@@ -351,7 +410,7 @@
       onclick={() => go('settings')}
       aria-label="Settings"
       title="Settings"
-      aria-current={view === 'settings' ? 'page' : undefined}><Icon name="gear" /></button
+      aria-current={view === 'settings' ? 'page' : undefined}><Icon name="gear" /><span class="rail-label">Settings</span></button
     >
     <div class="rail-divider"></div>
     <button
@@ -410,8 +469,29 @@
         {compact ? 'No mic signal. Check mute.' : 'No microphone signal. Check mute or the selected input. Recording continues.'}
       </div>
     {/if}
-    {#if snapshot?.capture.error}<div class="banner error" role="alert">
-        {snapshot.capture.error.message}
+    {#if view === 'record' && snapshot && (recorderMode === 'dictation' ? missing.length : missingForMeetings.length && !compact)}<div
+        class="banner setup"
+        role="status"
+      >
+        <span
+          >{#if recorderMode === 'meeting'}Meetings need {providerList(missingForMeetings)} to create the transcript
+            and brief. You can record now; processing starts when the {missingForMeetings.length > 1
+              ? 'keys are'
+              : 'key is'} added.{:else if Object.values(snapshot.credentials).some(Boolean)}Dictation is set to use {providerList(
+              missing,
+            )}, but no key is saved for {missing.length > 1 ? 'them' : 'it'}.{:else}<strong
+              >Add an API key to start dictating.</strong
+            > A key from OpenAI, OpenRouter or another speech provider works. They bill you directly.{/if}</span
+        ><button class="primary" onclick={openKeys}>Add API key</button>
+      </div>{/if}
+    {#if snapshot?.capture.error && (snapshot.capture.error.category !== 'missing_key' || (missing.length && !(view === 'record' && recorderMode === 'dictation')))}<div
+        class="banner error"
+        role="alert"
+      >
+        <span>{snapshot.capture.error.message}</span
+        >{#if snapshot.capture.error.category === 'missing_key' && view !== 'settings'}<button onclick={openKeys}
+            >Open API Keys</button
+          >{/if}
       </div>{/if}
     {#if snapshot?.shortcut_error}<div class="banner error">
         {snapshot.shortcut_error.message} Use the Recorder to record.
@@ -443,6 +523,9 @@
       visible={view === 'record' && recorderMode === 'meeting' && !!snapshot}
       bind:busy={meetingBusy}
       {compact}
+      sources={snapshot?.settings.meeting_sources}
+      dictationMicrophone={snapshot?.settings.microphone ?? null}
+      saveSources={(sources) => write((s) => ({ ...s, meeting_sources: sources }))}
       dictating={!!snapshot?.capture.active || !!snapshot?.operation_busy}
     />
     {#if loading}<main class="empty">Opening your workspace…</main>
@@ -463,13 +546,20 @@
           {control}
           copy={copyOutput}
         />{/if}
-      {#if latestJob && ['failed', 'unknown', 'paused'].includes(latestJob.status)}<div
+      {#if recorderMode === 'dictation' && recover && !snapshot.capture.active && !snapshot.operation_busy}<div
           class="home-job-error stage-error"
           role="alert"
         >
-          <strong>{jobLabel(latestJob)}</strong>{#if latestJob.error}<p>
-              {latestJob.error.message}
-            </p>{/if}<button class="subtle-button" onclick={() => go('recordings')}>View recording</button>
+          <div>
+            <strong>{recover.title}</strong>{#if latestJob?.error}<p>{latestJob.error.message}</p>{/if}
+            <p>{recover.warning}</p>
+          </div>
+          <div class="actions">
+            {#if latestJob?.error?.category === 'missing_key'}<button onclick={openKeys}>Open API Keys</button
+              >{/if}{#if recover.action}<button disabled={busy} onclick={recoverLatest}
+                ><Icon name="retry" size={14} />{recover.action === 'resume' ? 'Resume' : 'Retry'}</button
+              >{/if}<button class="subtle-button" onclick={() => go('recordings')}>View recording</button>
+          </div>
         </div>{/if}
     {:else if view === 'recordings'}<RecordingsTable
         {snapshot}
@@ -487,23 +577,35 @@
         {playback}
       />
     {:else if view === 'meetings'}<Meetings
+        bind:this={meetingsView}
+        {guard}
+        {openKeys}
         initialId={meetingId}
         {playback}
         refreshPlayback={refreshProgress}
         {recording}
         captureBusy={!!snapshot?.capture.active || !!$captureStatus?.id}
       />
-    {:else}<SettingsView bind:this={settingsView} {snapshot} {write} {refresh} {guard} />
+    {:else}<SettingsView
+        bind:this={settingsView}
+        initialSection={settingsSection}
+        {snapshot}
+        {write}
+        {refresh}
+        {guard}
+      />
     {/if}
     {#if view === 'record' && snapshot}<div class="recorder-bottom">
         <button
           class="import-footer"
+          title={recorderMode === 'dictation' ? 'Choose a file, or drop one on the recorder' : undefined}
           disabled={busy ||
+            importing ||
             snapshot.operation_busy ||
             !!snapshot.capture.active ||
             !!$captureStatus?.id ||
             meetingBusy}
-          onclick={() => (recorderMode === 'dictation' ? run(api.import) : (meetingImport = true))}
+          onclick={() => (recorderMode === 'dictation' ? importAudio() : (meetingImport = true))}
           ><Icon name="upload" size={13} />Import audio</button
         >
         <div class="recorder-modes" role="group" aria-label="Recording mode">
@@ -532,6 +634,11 @@
         </div>
       </div>{/if}
   </div>
+  {#if dropping}<div class="drop-overlay" aria-hidden="true">
+      <Icon name="upload" size={30} /><strong>Drop to transcribe</strong><span
+        >WAV, MP3, M4A, AAC or FLAC</span
+      >
+    </div>{/if}
   {#if meetingImport}<MeetingImport
       close={() => (meetingImport = false)}
       created={(id) => openMeeting(id)}
@@ -542,8 +649,8 @@
       class="modal"
       class:wide={confirm === 'edit' || confirm === 'text'}
       aria-labelledby="dialog-title"
-      oncancel={() => (confirm = null)}
-      onclose={() => (confirm = null)}
+      oncancel={dismiss}
+      onclose={() => dismiss()}
     >
       <div class="dialog-heading">
         <h2 id="dialog-title">
@@ -565,7 +672,7 @@
                         ? 'Replace this transcript?'
                         : 'Quit x-talk?'}
         </h2>
-        <button class="icon-button" onclick={() => (confirm = null)} aria-label="Close dialog"
+        <button class="icon-button" onclick={() => dismiss()} aria-label="Close dialog"
           ><Icon name="close" size={18} /></button
         >
       </div>
@@ -584,13 +691,20 @@
             >Transcript<textarea rows="8" bind:value={transcript} disabled={editPending} maxlength="1000000"
             ></textarea></label
           >
+          {#if closingEdit && editDirty}<p class="banner unsaved" role="alert">
+              Your changes are not saved yet.
+            </p>{/if}
           <p class="help">
             {editPending
               ? 'Finish or discard pending work before editing the transcript.'
               : 'Editing the transcript preserves previous transformed output and marks it out of date. Retry transformation to refresh it.'}
           </p>
           <div class="actions dialog-actions">
-            <button type="button" onclick={() => (confirm = null)}>Cancel</button><button
+            {#if closingEdit && editDirty}<button type="button" onclick={() => (closingEdit = false)}
+                >Keep editing</button
+              >{/if}<button type="button" onclick={() => (confirm = null)}
+              >{editDirty ? 'Discard changes' : 'Cancel'}</button
+            ><button
               class="primary"
               disabled={busy}>Save changes</button
             >

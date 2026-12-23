@@ -59,6 +59,55 @@ fn fixture() -> Meeting {
 }
 
 #[test]
+fn brief_text_is_readable_complete_and_flags_later_edits() {
+    let mut m = fixture();
+    assert!(export::brief_text(&m).is_err());
+    m.title = "Garden plan".into();
+    m.meeting_date = Some(MeetingDate::entered("2026-05-04").unwrap());
+    let point = |text: &str| Evidence {
+        text: text.into(),
+        segment_ids: vec!["a".into()],
+    };
+    m.brief.content = Some(BriefContent {
+        title: "Provider title".into(),
+        summary: "The group chose raised beds.".into(),
+        summary_segment_ids: vec!["a".into()],
+        topics: vec![point("Raised beds")],
+        decisions: vec![point("Build two\nbeds.")],
+        actions: vec![
+            ActionItem {
+                text: "Order soil".into(),
+                segment_ids: vec!["b".into()],
+                owner: Some("Speaker B".into()),
+                due: Some("Friday".into()),
+            },
+            ActionItem {
+                text: "Measure the plot".into(),
+                segment_ids: vec!["b".into()],
+                owner: None,
+                due: None,
+            },
+        ],
+        open_questions: vec![],
+        suggested_follow_ups: vec!["Who waters in August?".into()],
+    });
+    m.brief.input_revision = Some(m.content_revision);
+    m.brief.input_generation = Some("generation-1".into());
+    let text = export::brief_text(&m).unwrap();
+    assert_eq!(
+        text,
+        "Garden plan\n2026-05-04\n\nThe group chose raised beds.\n\nDecisions\n- Build two beds.\n\n\
+         Action items\n- Order soil (Speaker B, due Friday)\n- Measure the plot\n\n\
+         Topics\n- Raised beds\n\nSuggested follow-up questions\n- Who waters in August?"
+    );
+    m.name_speaker("B", "Robin").unwrap();
+    assert!(m.brief_stale());
+    assert!(export::brief_text(&m)
+        .unwrap()
+        .contains("changed after this brief"));
+}
+
+#[test]
 fn me_follows_merge_and_undo_without_changing_the_brief() {
     let mut m = fixture();
     assert!(m.mark_me(Some("unknown".into())).is_err());

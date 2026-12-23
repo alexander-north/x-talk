@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {newCompletion,recorderPhase} from './recorder-state';
+import {newCompletion,recorderPhase,recovery} from './recorder-state';
 import type {Job} from './types';
 const job=(status:string,stage='transcribing'):Job=>({id:'a',entry_id:'entry',seq:1,kind:'initial',stage,status,remote_id:null,error:null,delivery:'manual_only',eligible:true});
 describe('recorder lifecycle',()=>{
@@ -19,5 +19,23 @@ describe('recorder lifecycle',()=>{
   expect(newCompletion(new Map([['a','running']]),[job('complete','complete')])).toBe('a');
   expect(newCompletion(new Map([['a','running']]),[job('canceled')])).toBeNull();
   expect(newCompletion(new Map([['a','complete']]),[job('complete','complete')])).toBeNull();
+ });
+});
+describe('recovery on the recorder',()=>{
+ const saved={audio:'audio/a.wav',transcript:'Saved words'};
+ it('retries the stage that failed and says a charge may apply',()=>{
+  expect(recovery(job('failed'),{...saved,transcript:null})).toMatchObject({title:'Transcription failed',action:'transcribe'});
+  expect(recovery(job('failed','preparing'),saved)?.action).toBe('transcribe');
+  const cleanup=recovery(job('failed','transforming'),saved);
+  expect(cleanup).toMatchObject({title:'Transformation failed',action:'transform'});
+  expect(cleanup?.warning).toContain('charge may apply');
+ });
+ it('warns about a second charge when the first outcome is unknown',()=>{
+  expect(recovery(job('unknown','transforming'),saved)?.warning).toContain('may already have been charged');
+ });
+ it('resumes paused work instead of sending it again, and offers nothing it cannot do',()=>{
+  expect(recovery(job('paused'),saved)?.action).toBe('resume');
+  expect(recovery(job('failed'),{audio:null,transcript:null})?.action).toBeNull();
+  for(const status of ['complete','running','canceled','discarded'])expect(recovery(job(status),saved)).toBeNull();
  });
 });

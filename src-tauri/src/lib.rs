@@ -13,6 +13,8 @@ pub mod jobs;
 pub mod mcp;
 pub mod media;
 pub mod meetings;
+#[cfg(feature = "desktop")]
+pub mod paste;
 pub mod providers;
 pub mod realtime;
 pub mod sounds;
@@ -26,3 +28,5 @@ pub(crate) mod test_support;
 
 #[cfg(feature = "desktop")]
 pub mod updates;
+#[cfg(feature = "desktop")]
+pub mod window_layout;

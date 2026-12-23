@@ -343,6 +343,9 @@ impl ClipboardWriter for Fakes {
             Ok(())
         }
     }
+    async fn paste(&self) {
+        self.events.lock().unwrap().push("paste".into());
+    }
 }
 impl Feedback for Fakes {
     fn changed(&self) {}
@@ -1559,6 +1562,104 @@ fn updates_default_on_for_older_settings_and_opt_out_survives_restart() {
     );
 }
 
+#[tokio::test]
+async fn paste_at_cursor_happens_once_after_the_last_automatic_copy() {
+    // (transform, copy raw, copy cleaned, eligible, copies fail) and the resulting deliveries.
+    for (transform, raw, cleaned, eligible, fail, expected) in [
+        (
+            false,
+            true,
+            true,
+            true,
+            false,
+            &["copy:raw words", "paste"][..],
+        ),
+        (
+            true,
+            true,
+            true,
+            true,
+            false,
+            &["copy:raw words", "copy:clean words", "paste"][..],
+        ),
+        (
+            true,
+            true,
+            false,
+            true,
+            false,
+            &["copy:raw words", "paste"][..],
+        ),
+        (
+            true,
+            false,
+            true,
+            true,
+            false,
+            &["copy:clean words", "paste"][..],
+        ),
+        (true, false, false, true, false, &[][..]),
+        (true, true, true, false, false, &[][..]),
+        (false, true, true, true, true, &["copy:raw words"][..]),
+    ] {
+        for enabled in [true, false] {
+            let (_d, s) = store();
+            admit(&s, "initial", transform);
+            let mut j = all(&s).pop().unwrap();
+            j.snapshot.copy_raw = raw;
+            j.snapshot.copy_transformed = cleaned;
+            j.snapshot.paste_at_cursor = enabled;
+            j.eligible = eligible;
+            s.checkpoint(&j).unwrap();
+            let f = Arc::new(Fakes {
+                copy_fail: fail,
+                ..Fakes::default()
+            });
+            worker(s.clone(), f.clone()).drain().await.unwrap();
+            let events = f.events.lock().unwrap();
+            let deliveries: Vec<_> = events
+                .iter()
+                .map(String::as_str)
+                .filter(|e| e.starts_with("copy:") || *e == "paste")
+                .collect();
+            let expected: Vec<_> = expected
+                .iter()
+                .copied()
+                .filter(|e| enabled || *e != "paste")
+                .collect();
+            assert_eq!(deliveries, expected);
+        }
+    }
+}
+#[test]
+fn older_saved_settings_and_jobs_load_with_paste_off_and_default_meeting_sources() {
+    let (_d, s) = store();
+    let mut document = serde_json::to_value(s.settings().unwrap()).unwrap();
+    for added in ["paste_at_cursor", "meeting_sources"] {
+        assert!(document.as_object_mut().unwrap().remove(added).is_some());
+    }
+    let text = document.to_string();
+    s.call(move |db| {
+        db.execute("UPDATE settings SET document=?1", [text])?;
+        Ok(())
+    })
+    .unwrap();
+    let mut settings = s.settings().unwrap();
+    assert!(!settings.paste_at_cursor);
+    assert_eq!(settings.meeting_sources, MeetingSources::default());
+    settings.meeting_sources.microphone_device = Some("desk-microphone".into());
+    settings.paste_at_cursor = true;
+    let saved = s.save_settings(settings).unwrap();
+    assert_eq!(s.settings().unwrap().meeting_sources, saved.meeting_sources);
+    assert!(s.snapshot().unwrap().paste_at_cursor);
+    let mut old = serde_json::to_value(snapshot(true)).unwrap();
+    old.as_object_mut().unwrap().remove("paste_at_cursor");
+    assert!(
+        !serde_json::from_value::<Snapshot>(old)
+            .unwrap()
+            .paste_at_cursor
+    );
+}
 #[tokio::test]
 async fn staged_copy_respects_both_toggles_and_eligibility() {
     for transform in [false, true] {

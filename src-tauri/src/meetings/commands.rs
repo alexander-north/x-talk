@@ -355,6 +355,16 @@ pub async fn meeting_copy(app: tauri::AppHandle, id: String, detailed: Option<bo
     .await
 }
 #[tauri::command]
+pub async fn meeting_copy_brief(app: tauri::AppHandle, id: String) -> Result<()> {
+    blocking(move || {
+        let m = app.state::<AppState>().meetings.get(&id)?;
+        app.clipboard()
+            .write_text(export::brief_text(&m)?)
+            .map_err(|_| AppError::input("The clipboard is busy. Try Copy brief again."))
+    })
+    .await
+}
+#[tauri::command]
 pub async fn meeting_download(app: tauri::AppHandle, id: String) -> Result<Option<PathBuf>> {
     let state = app.state::<AppState>();
     let _activity = state.worker_activity.read().await;

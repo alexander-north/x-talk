@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { turnEdit } from '../../meetings/edits';
+  import { changedNames, detailsDirty, turnDirty } from '../../drafts';
   import { listen } from '@tauri-apps/api/event';
   import {
     meetings,
@@ -24,12 +25,17 @@
     recording = false,
     captureBusy = false,
     initialId = null,
+    guard,
+    openKeys,
   }: {
     playback: Playback | null;
     refreshPlayback: () => Promise<void>;
     recording?: boolean;
     captureBusy?: boolean;
     initialId?: string | null;
+    /** Asks about unsaved edits before running an action that would drop them. */
+    guard: (action: () => void | Promise<void>) => void;
+    openKeys: () => void;
   } = $props();
   const processing = (stage: string) =>
     [
@@ -66,6 +72,7 @@
     editText = $state(''),
     editSpeaker = $state(''),
     editName = $state('');
+  let speakerNames = $state<Record<string, string>>({});
   let mergeFrom = $state(''),
     mergeInto = $state('');
   let confirmation = $state<'delete' | 'retry' | 'merge' | null>(null);
@@ -74,6 +81,9 @@
   const current = $derived(selected?.meeting);
   const transcript = $derived(current?.transcript);
   const brief = $derived(current?.brief.content);
+  const waitingForKeys = $derived(
+    current?.transcription_status === 'waiting_for_keys' || current?.brief.status === 'waiting_for_keys',
+  );
   let results = $state<SearchMatch[]>([]);
   let indexVersion = $state(0);
   let searching = $state(false);
@@ -171,15 +181,55 @@
       busy = false;
     }
   }
+  const turnChanged = $derived(
+    turnDirty(
+      editTurn ? { turn: editTurn, text: editText, speaker: editSpeaker, name: editName } : null,
+      transcript?.turns ?? [],
+      name,
+    ),
+  );
+  const nameChanges = $derived(changedNames(speakerNames, transcript?.speakers ?? []));
+  export function isDirty() {
+    return turnChanged || nameChanges.length > 0 || detailsDirty(current, draftTitle, draftDate);
+  }
+  export function discardAll() {
+    editTurn = '';
+    speakerNames = {};
+    draftTitle = undefined;
+    draftDate = undefined;
+  }
+  export async function saveAll() {
+    if (detailsDirty(current, draftTitle, draftDate) && !(await saveDetails())) return false;
+    if (turnChanged && !(await saveTurn())) return false;
+    for (const change of nameChanges) if (!(await edit({ kind: 'name', ...change }))) return false;
+    speakerNames = {};
+    return true;
+  }
+  async function saveTurn() {
+    const turn = transcript?.turns.find((t) => t.id === editTurn);
+    if (!turn || !(await edit(turnEdit(turn, editText, editSpeaker, editName, name(editSpeaker))))) return false;
+    editTurn = '';
+    return true;
+  }
+  function beginTurn(turn: { id: string; text: string; speaker_id: string }) {
+    if (editTurn === turn.id) return;
+    const begin = () => {
+      editTurn = turn.id;
+      editText = turn.text;
+      editSpeaker = turn.speaker_id;
+      editName = name(turn.speaker_id);
+    };
+    // Only one turn is open at a time; drafts on the other tabs are not affected.
+    if (turnChanged) guard(begin);
+    else begin();
+  }
   async function open(id: string, hit?: SearchMatch) {
     const ok = await run(async () => {
       selected = await meetings.get(id);
       tab = 'brief';
       filter = '';
       speakerFilter = '';
-      editTurn = '';
-      draftTitle = undefined;
-      draftDate = undefined;
+      discardAll();
     });
     if (ok && hit?.turn && selected?.meeting.id === id &&
         selected.meeting.revision === hit.revision &&
@@ -195,10 +245,10 @@
   async function saveDetails() {
     const savedTitle = draftTitle,
       savedDate = draftDate;
-    if (await edit({ kind: 'metadata', title: savedTitle, call_at: savedDate })) {
-      if (savedTitle === draftTitle) draftTitle = undefined;
-      if (savedDate === draftDate) draftDate = undefined;
-    }
+    if (!(await edit({ kind: 'metadata', title: savedTitle, call_at: savedDate }))) return false;
+    if (savedTitle === draftTitle) draftTitle = undefined;
+    if (savedDate === draftDate) draftDate = undefined;
+    return true;
   }
   async function resolveOffer(restore: boolean) {
     if (!current || busy) return;
@@ -370,13 +420,14 @@
   {:else}
     <button
       class="subtle-button back-to-meetings"
-      onclick={() => {
-        selected = null;
-        editTurn = '';
-        confirmation = null;
-        readVersion++;
-        void load();
-      }}><Icon name="left" size={16} />All meetings</button
+      onclick={() =>
+        guard(() => {
+          selected = null;
+          discardAll();
+          confirmation = null;
+          readVersion++;
+          void load();
+        })}><Icon name="left" size={16} />All meetings</button
     >
     {#if selected?.restore_title}
       <section class="meeting-panel">
@@ -445,7 +496,13 @@
         {#if tab === 'brief'}
           <div class="meeting-card-heading">
             <h2>Meeting brief</h2>
-            <button
+            <div class="actions"><button
+              class="subtle-button"
+              disabled={busy || !brief}
+              title="Copy the brief as plain text, ready to paste into an email or document"
+              onclick={() => run(() => meetings.copyBrief(current!.id), 'Brief copied')}
+              ><Icon name="copy" size={16} />Copy brief</button
+            ><button
               class="subtle-button"
               disabled={busy || !transcript || !canRetry}
               onclick={() => edit({ kind: 'retry', transcription: false })}
@@ -453,7 +510,7 @@
                   name="spark"
                   size={16}
                 />{/if}Regenerate brief</button
-            >
+            ></div>
           </div>
           {#if current.brief.stale}<p class="banner">
               This brief predates transcript or speaker changes. Regenerate it to reflect your edits.
@@ -502,12 +559,19 @@
                   size={30}
                 />{/if}
               <h2>
-                {current.brief.status === 'failed' ? 'Brief needs attention' : 'Your brief is on its way'}
+                {waitingForKeys
+                  ? 'Waiting for API keys'
+                  : current.brief.status === 'failed'
+                    ? 'Brief needs attention'
+                    : 'Your brief is on its way'}
               </h2>
               <p>
-                {current.brief.error ??
+                {waitingForKeys
+                  ? 'Your recording is saved. Add your AssemblyAI and OpenAI keys and processing starts on its own.'
+                  : current.brief.error ??
                   'The transcript is saved independently. You can review and copy it as soon as it is ready.'}
               </p>
+              {#if waitingForKeys}<button class="primary" onclick={openKeys}>Open API Keys</button>{/if}
             </div>{/if}
         {:else if tab === 'transcript'}
           <div class="table-toolbar">
@@ -540,12 +604,7 @@
                       class="icon-button"
                       aria-label="Edit turn"
                       disabled={busy || editingBlocked}
-                      onclick={() => {
-                        editTurn = turn.id;
-                        editText = turn.text;
-                        editSpeaker = turn.speaker_id;
-                        editName = name(turn.speaker_id);
-                      }}><Icon name="edit" size={15} /></button
+                      onclick={() => beginTurn(turn)}><Icon name="edit" size={15} /></button
                     ></span
                   ><button
                     class="subtle-button"
@@ -579,12 +638,8 @@
                   <p class="help rename-help">Renaming updates this speaker throughout the meeting.</p>
                   <label>Turn text<textarea rows="4" bind:value={editText}></textarea></label>
                   <div class="actions">
-                    <button onclick={() => (editTurn = '')}>Cancel</button><button
-                      disabled={busy || editingBlocked}
-                      onclick={async () => {
-                        if (await edit(turnEdit(turn, editText, editSpeaker, editName, name(editSpeaker))))
-                          editTurn = '';
-                      }}>Save</button
+                    <button onclick={() => (editTurn = '')}>{turnChanged ? 'Discard changes' : 'Cancel'}</button
+                    ><button disabled={busy || editingBlocked} onclick={saveTurn}>Save</button
                     >
                   </div>
                 {:else}<p class="turn-text">{turn.text}</p>
@@ -611,12 +666,23 @@
               class="speaker-row"
               onsubmit={(e) => {
                 e.preventDefault();
-                const data = new FormData(e.currentTarget);
-                void edit({ kind: 'name', speaker: speaker.id, name: String(data.get('name')) });
+                void edit({
+                  kind: 'name',
+                  speaker: speaker.id,
+                  name: speakerNames[speaker.id] ?? speaker.name,
+                }).then((saved) => {
+                  if (saved) delete speakerNames[speaker.id];
+                });
               }}
             >
               <div class="speaker-name">
-                <label>Speaker name<input name="name" value={speaker.name} maxlength="200" required /></label
+                <label>Speaker name<input
+                    name="name"
+                    value={speakerNames[speaker.id] ?? speaker.name}
+                    oninput={(e) => (speakerNames[speaker.id] = e.currentTarget.value)}
+                    maxlength="200"
+                    required
+                  /></label
                 ><button disabled={busy || editingBlocked}>Save name</button>
               <button class:chosen={selected?.me === speaker.id} type="button" aria-pressed={selected?.me === speaker.id}
                 disabled={busy || editingBlocked}

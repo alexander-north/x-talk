@@ -1,4 +1,4 @@
-import type {Settings,Transformation,Model} from './types';
+import type {AppState,Settings,Transformation,Model} from './types';
 export const providerNames:Record<string,string>={openai:'OpenAI',openrouter:'OpenRouter',assemblyai:'AssemblyAI',elevenlabs:'ElevenLabs',deepgram:'Deepgram',anthropic:'Anthropic'};
 export function vocabularyCharge(model: Pick<Model, 'provider' | 'context_field'> | undefined, context: string) {
   if (!context.trim() || model?.context_field !== 'keyterms') return '';
@@ -6,6 +6,24 @@ export function vocabularyCharge(model: Pick<Model, 'provider' | 'context_field'
   if (model.provider === 'elevenlabs') return 'ElevenLabs applies a 20% surcharge when vocabulary hints are used.';
   return '';
 }
+export const speechProviders=['openai','openrouter','assemblyai','elevenlabs','deepgram'];
+export const textProviders=['openai','openrouter','anthropic'];
+type Setup=Pick<AppState,'credentials'>&{settings:Pick<Settings,'transform'|'transcription'>;transformation:Pick<Transformation,'provider'>};
+/** Providers that dictation is set to use but that have no saved key. */
+export function missingKeys({settings,transformation,credentials}:Setup){
+ const needed=[settings.transcription.provider,...(settings.transform?[transformation.provider]:[])];
+ return [...new Set(needed)].filter(provider=>!credentials[provider]);
+}
+export function missingMeetingKeys(credentials:Record<string,boolean>){return ['assemblyai','openai'].filter(provider=>!credentials[provider]);}
+/** After saving a first key, the stages that should start using it: only ones that cannot
+ * run today. Saved vocabulary belongs to the current speech model, so it is never dropped. */
+export function adoptKey(provider:string,{settings,transformation,credentials}:Setup,vocabulary:string){
+ return {
+  speech:speechProviders.includes(provider)&&!credentials[settings.transcription.provider]&&settings.transcription.provider!==provider&&!settings.transcription.prompt.trim()&&!vocabulary.trim(),
+  text:textProviders.includes(provider)&&!credentials[transformation.provider]&&transformation.provider!==provider,
+ };
+}
+export function providerList(providers:string[]){return providers.map(provider=>providerNames[provider]??provider).join(' and ');}
 export const realtimeProviders=['elevenlabs','openrouter'];
 // Mirrors OPENROUTER_REALTIME in the native domain; the first is the default.
 export const openrouterRealtimeModels=[{id:'elevenlabs/scribe-v2-realtime',label:'Scribe v2 Realtime'},{id:'elevenlabs/scribe-v3-live',label:'Scribe v3 Live'}];

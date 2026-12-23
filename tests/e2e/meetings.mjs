@@ -54,6 +54,40 @@ describe('Meetings native acceptance',()=>{
   await $('button=Copy meeting JSON').click();
   if(JSON.stringify(first)!==JSON.stringify(clipboard()))throw Error('Transcript filter changed exported JSON');
  });
+ it('copies the brief alone as readable text',async()=>{
+  await $('button[role="tab"]=Meeting brief').click();
+  await $('button=Copy brief').click();
+  await expect($('.toast')).toHaveText(expect.stringContaining('Brief copied'));
+  const text=execFileSync('powershell.exe',['-NoProfile','-Command','Get-Clipboard -Raw'],{encoding:'utf8'}).replace(/\r/g,'');
+  for(const part of ['The speakers agreed to send an updated proposal tomorrow.','Decisions\n- Send the updated proposal.','- Send the proposal (Speaker B, due tomorrow)','Topics\n- Updated proposal'])
+   if(!text.includes(part))throw Error(`Readable brief is missing: ${part}`);
+  if(/seg_|[{}]|Open questions/.test(text))throw Error('Readable brief contains data or an empty section');
+ });
+ it('asks before leaving a meeting with unsaved turn or speaker edits',async()=>{
+  await $('button[role="tab"]=Transcript').click();
+  // Typed, because clearing through WebDriver does not send the input event.
+  await $('input[aria-label="Search transcript"]').click();
+  await browser.keys(['Control','a']);await browser.keys('Backspace');
+  await $('#turn-seg_1').$('button[aria-label="Edit turn"]').click();
+  const text=$('#turn-seg_1 textarea');
+  await text.setValue('Unsaved turn words');
+  for(const leave of ['button[aria-label="Settings"]','.back-to-meetings','#turn-seg_2 button[aria-label="Edit turn"]']){
+   await $(leave).click();
+   await expect($('dialog')).toHaveText(expect.stringContaining('unsaved'));
+   await $('dialog').$('button=Keep editing').click();
+   await expect(text).toHaveValue('Unsaved turn words');
+  }
+  await $('#turn-seg_1').$('button=Discard changes').click();
+  await $('button[role="tab"]=Manage speakers').click();
+  await $('.speaker-row:first-of-type .speaker-name input').setValue('Unsaved name');
+  await $('button[aria-label="Settings"]').click();
+  await $('dialog').$('button=Discard changes').click();
+  await expect($('nav[aria-label="Settings sections"]')).toBeDisplayed();
+  const after=(await command('meeting_get',{id})).meeting.transcript;
+  if(after.speakers.some(s=>s.name==='Unsaved name')||after.turns[0].text==='Unsaved turn words')throw Error('Discarded edits were saved');
+  await $('button[aria-label="Meetings"]').click();
+  await $('button=Open recording ↗').click();
+ });
  it('persists corrections, marks the brief stale, and supports chained review operations',async()=>{
   view=await command('meeting_get',{id});
   view=await command('meeting_edit',{id,revision:view.meeting.revision,edit:{kind:'correct',turn:'seg_1',correction:{text:'Send the revised proposal.',speaker:'A'}}});
@@ -231,6 +265,14 @@ describe('Meetings native acceptance',()=>{
   await expect($('select[aria-label="Meeting microphone"]')).toBeDisplayed();
   await expect($('select[aria-label="Meeting system output"]')).toBeDisplayed();
   await expect($('button[aria-label="Start meeting recording"]')).toBeEnabled();
+  await expect($('select[aria-label="Meeting microphone"] option:first-child')).toHaveText(expect.stringContaining('Same as dictation'));
+  const systemAudio=$('//label[contains(.,"System")]/input');
+  await systemAudio.click();
+  await browser.waitUntil(async()=>(await command('state')).settings.meeting_sources.system===false);
+  await $('select[aria-label="Meeting microphone"]').selectByAttribute('value','');
+  await browser.waitUntil(async()=>(await command('state')).settings.meeting_sources.microphone_device==='');
+  await systemAudio.click();
+  await browser.waitUntil(async()=>(await command('state')).settings.meeting_sources.system===true);
   const bottom=await browser.execute(()=>{const toggle=document.querySelector('.recorder-modes').getBoundingClientRect(),main=document.querySelector('.meeting-recorder').getBoundingClientRect();return toggle.top>=main.bottom-1&&toggle.bottom<=innerHeight;});
   if(!bottom)throw Error('Recording mode toggle is not anchored below the recorder');
   await browser.saveScreenshot('.tmp/meeting-recorder.png');
