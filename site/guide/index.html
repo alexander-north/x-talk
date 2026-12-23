@@ -31,6 +31,7 @@
 <li><a href="#live">See words as you talk</a></li>
 <li><a href="#meetings">Record a meeting</a></li>
 <li><a href="#library">Find past recordings</a></li>
+<li><a href="#assistant">Connect an AI assistant</a></li>
 <li><a href="#adjust">Make it yours</a></li>
 <li><a href="#data">Where your data is</a></li>
 <li><a href="#help">If something goes wrong</a></li>
@@ -143,7 +144,21 @@
 <section id="library">
 <h2>Find past recordings</h2>
 <p><strong>Transcripts</strong> lists your dictations. Search the text, play the audio, edit, export, or transcribe a recording again. <strong>Meetings</strong> has its own library with a card for each meeting.</p>
+<p>Searching <strong>Meetings</strong> covers titles, briefs and whole transcripts. Select a matching speaker and time to jump to that part of the conversation.</p>
+<p>To also find related ideas in different words, download the optional English search model (31 MB) under <strong>Settings → General → Semantic search</strong>. Searching happens on your computer. Suggestions are marked <strong>Related</strong>.</p>
+<p>If you edit a dictation or transcribe it again, x-talk keeps the first transcription. Open the transcript to view, copy or delete it under <strong>Original transcription</strong>.</p>
 <p>By default, x-talk keeps the audio of your latest 100 dictations and 50 meetings. The text stays until you delete it. You can change both limits in <strong>Settings</strong>, and x-talk shows what will be removed before you confirm.</p>
+</section>
+
+<section id="assistant">
+<h2>Connect an AI assistant</h2>
+<p>An assistant app on your computer that supports local MCP servers can search and read your history. This is off until you grant access.</p>
+<ol>
+<li>Open <strong>Settings → MCP</strong>, name the client, and choose Dictations, Meetings or both.</li>
+<li>Click <strong>Grant read access</strong> and copy the setup text into your assistant's MCP settings. It's shown once and contains a private token.</li>
+<li>Leave x-talk running, then ask something like "Find my five longest dictations from last week."</li>
+</ol>
+<p>The assistant can read titles, text and saved original transcriptions in the libraries you chose, but not audio. It may send what it reads to an online AI model, so connect only apps you trust. <strong>Revoke</strong> stops new reads, but can't take back what was already read. The <a href="https://github.com/alexander-north/x-talk/blob/main/docs/MCP.md">setup guide</a> has details.</p>
 </section>
 
 <section id="adjust">
@@ -166,6 +181,7 @@
 <tr><td>API keys</td><td>Windows Credential Manager</td><td>Login keychain</td></tr>
 </tbody></table></div>
 <p>Audio goes to the transcription provider you choose. If cleanup is on, the transcript and your prompt go to that provider. Deleting something in x-talk doesn't delete a copy a provider already has, so check the provider's retention policy.</p>
+<p>If you connect an AI assistant, it can read the text libraries you grant it and may send that text to its own provider.</p>
 <p>Diagnostic logs stay on your computer and leave out audio, text, filenames and keys. You can turn them off in <strong>Settings → General</strong>.</p>
 </section>
 
