@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>x-talk: talk instead of typing</title>
+<meta name="description" content="A free, open-source dictation app for Windows and Mac. Press a shortcut, talk, and paste the text anywhere. No account or subscription.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="x-talk: talk instead of typing">
+<meta property="og:description" content="A free, open-source dictation app for Windows and Mac. Press a shortcut, talk, and paste the text anywhere. No account or subscription.">
+<meta property="og:url" content="https://alexander-north.github.io/x-talk/">
+<meta property="og:image" content="https://alexander-north.github.io/x-talk/images/recorder-dark.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://alexander-north.github.io/x-talk/">
+<link rel="icon" href="images/heart.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap top">
+<a class="brand" href="./"><img src="images/heart.svg" width="32" height="32" alt="">x-talk</a>
+<a class="wide" href="#meetings">Meetings</a>
+<a class="wide" href="#privacy">Privacy</a>
+<a href="guide/">Guide</a>
+<a href="https://github.com/alexander-north/x-talk">GitHub</a>
+</header>
+<main id="main">
+<section class="wrap hero">
+<div>
+<h1>Say it, then paste it.</h1>
+<p class="lead">For when the thought is there, but typing it all out isn't happening. Press a shortcut, say what's on your mind, and press it again. Your words are on the clipboard, ready to paste.</p>
+<div class="buttons"><a class="button" href="https://github.com/alexander-north/x-talk/releases/latest">Download x-talk</a><a class="button quiet" href="guide/">See how it works</a></div>
+<p class="small">Free and open source, for Windows x64 and Apple Silicon Macs. English speech. You'll need an API key from a speech provider such as OpenAI.</p>
+</div>
+<div class="window"><picture><source srcset="images/recorder-dark.webp" media="(prefers-color-scheme: dark)"><img src="images/recorder-light.webp" width="1720" height="1400" alt="The x-talk recorder: a glowing orange microphone button above a card with the cleaned-up text of a short dictation"></picture></div>
+</section>
+
+<section class="band demo"><div class="wrap">
+<h2>Ramble all you like</h2>
+<p class="lead">Turn on cleanup and an AI model takes out the ums, repeats and changes of mind. Leave it off and you get your words as you said them. The app keeps both versions.</p>
+<div class="pair">
+<figure class="said"><figcaption>What you say</figcaption><p>okay so um quick note for the team, the welcome guide is basically done, I just need to, no wait, I still need two screenshots, and then I'd like, like, one person to read it before Friday</p></figure>
+<figure class="paste"><figcaption>What you paste</figcaption><p>Quick note for the team: the welcome guide is nearly done. I still need two screenshots, and I'd like one person to read it before Friday.</p></figure>
+</div>
+<p class="small">An invented example. You choose the model, and you can edit the cleanup prompt.</p>
+</div></section>
+
+<section class="band"><div class="wrap stack">
+<h2>One shortcut to learn</h2>
+<ol class="steps">
+<li><h3>Press <kbd>Ctrl+Alt+Space</kbd></h3><p>It works from whatever app you're in. On a Mac, it's <kbd>Control+Option+Space</kbd>. You can change it.</p></li>
+<li><h3>Talk</h3><p>The rays around the button follow your voice, so you can see it's listening. If your microphone goes quiet, x-talk warns you.</p></li>
+<li><h3>Press it again and paste</h3><p>A sound tells you the text has been copied. Paste it into an email, a chat or a document.</p></li>
+</ol>
+</div></section>
+
+<section class="band meetings" id="meetings"><div class="wrap">
+<div class="stack">
+<h2>It takes the meeting notes, too</h2>
+<p class="lead">Record your microphone and your computer's sound together, or import an audio or video file.</p>
+<ul>
+<li>A transcript that shows who said what. You can rename speakers and fix mistakes.</li>
+<li>A brief with the topics, decisions, action items and open questions.</li>
+<li>Timestamps on each point, so you can play back the moment it came from.</li>
+</ul>
+<p class="small">Meetings use AssemblyAI and OpenAI, so you need a key for each. You are responsible for letting everyone know they're being recorded. <a href="guide/#meetings">How to record a meeting</a></p>
+</div>
+<div class="window"><picture><source srcset="images/brief-dark.webp" media="(prefers-color-scheme: dark)"><img src="images/brief-light.webp" width="1800" height="2000" alt="A meeting brief titled Spring planting plan, with a summary, topics and timestamps under an audio player" loading="lazy"></picture></div>
+</div></section>
+
+<section class="band" id="privacy"><div class="wrap stack">
+<h2>Your history stays on your computer</h2>
+<p class="lead">x-talk has no account, no analytics and no server of its own. It does need the internet: the provider you choose does the transcribing.</p>
+<div class="split">
+<div><h3>Kept on your computer</h3><ul>
+<li>Your recordings, transcripts, cleaned-up text and meetings</li>
+<li>Your API keys, in Windows Credential Manager or the Mac login keychain</li>
+<li>Diagnostic logs, which leave out your audio, text and keys</li>
+</ul></div>
+<div><h3>Sent to providers you choose</h3><ul>
+<li>Audio, to the service that transcribes it</li>
+<li>The transcript and your prompt, to the cleanup model if you turn cleanup on</li>
+<li>For meetings, audio to AssemblyAI and the transcript to OpenAI</li>
+</ul></div>
+</div>
+<p class="small">Each provider's own privacy and retention rules apply to what it receives. x-talk also checks GitHub for updates, which you can turn off.</p>
+</div></section>
+
+<section class="band demo"><div class="wrap">
+<h2>Small app, useful extras</h2>
+<div class="shots">
+<div><div class="window"><picture><source srcset="images/transcripts-dark.webp" media="(prefers-color-scheme: dark)"><img src="images/transcripts-light.webp" width="2240" height="1380" alt="The Transcripts library: a searchable list of recordings with original and cleaned-up text side by side" loading="lazy"></picture></div><h3>Find it again</h3><p>Search everything you've dictated, play it back, edit it, export the audio or try the transcription again.</p></div>
+<div><div class="window"><picture><source srcset="images/meetings-dark.webp" media="(prefers-color-scheme: dark)"><img src="images/meetings-light.webp" width="2240" height="1380" alt="The Meetings library: cards with a title, short summary, date and length for each meeting" loading="lazy"></picture></div><h3>Keep meetings together</h3><p>Each meeting gets a card with its summary. Your text stays until you delete it.</p></div>
+<div><h3>No subscription</h3><p>x-talk is free. You pay your provider for what you use, at its own rates. OpenAI, ElevenLabs, AssemblyAI, Deepgram and OpenRouter can transcribe. OpenAI, Anthropic and OpenRouter can clean up.</p></div>
+<div><h3>Stays out of the way</h3><p>The Windows installer is about 7 MB. x-talk waits in the tray or menu bar, and compact mode shrinks it to just the recording controls. It comes in light and dark.</p></div>
+</div>
+</div></section>
+
+<section class="band end"><div class="wrap">
+<h2>Try it on your next message</h2>
+<p class="lead">Install it, add one API key, and start talking. The apps aren't signed with a publisher certificate yet, so expect a security warning the first time. The guide shows what to do.</p>
+<div class="buttons"><a class="button" href="https://github.com/alexander-north/x-talk/releases/latest">Download x-talk</a><a class="button quiet" href="guide/">Read the guide</a></div>
+</div></section>
+</main>
+<footer><div class="wrap">
+<span>x-talk is open source under Apache 2.0.</span>
+<a href="https://github.com/alexander-north/x-talk">GitHub</a>
+<a href="https://github.com/alexander-north/x-talk/issues">Report a problem</a>
+<a href="https://github.com/alexander-north/x-talk/blob/main/CONTRIBUTING.md">Contribute</a>
+<a href="https://github.com/alexander-north/x-talk/blob/main/SECURITY.md">Security</a>
+</div></footer>
+</body>
+</html>
