@@ -10,6 +10,13 @@ async function checkHeart(phase) {
  const state=await browser.execute(async()=>{
   const icon=document.querySelector('.rail-home img');
   await icon.decode();
+  const outline=document.querySelector('.rail-home .recording-outline');
+  if(outline){
+   const img=icon.getBoundingClientRect(),ring=outline.querySelector('path').getBoundingClientRect();
+   const label=document.querySelector('.rail-home .rail-label').getBoundingClientRect();
+   if(Math.abs(img.left+img.right-ring.left-ring.right)>1 || Math.abs(img.top+img.bottom-ring.top-ring.bottom)>1 ||
+      ring.width>img.width+9 || (label.height && ring.bottom>label.top+1))throw Error('Recording outline overlaps navigation');
+  }
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=32;
   const c=canvas.getContext('2d');

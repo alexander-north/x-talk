@@ -16,6 +16,12 @@ describe('Offline native acceptance',()=>{
   if(state.recovery_warnings.length<1)throw Error('Damaged journals were not reported');
   await command('save_settings',{settings:{...state.settings,transcription_mode:'realtime',transcription:{provider:'elevenlabs',model:'scribe_v2',prompt:'',temperature:null},transform:true,copy_raw:false,copy_transformed:false,sounds:{started:false,stopped:false,canceled:false,transcribed:false,transformed:false,failed:false}}});
   await expect($('button[aria-label="Cancel recording"]')).not.toExist();
+  const anchored=await browser.execute(()=>{
+    const icon=document.querySelector('.rail-home img');
+    const box=icon.parentElement;
+    return getComputedStyle(box).position==='relative' && box.offsetWidth===icon.offsetWidth && box.offsetHeight===icon.offsetHeight;
+  });
+  if(!anchored)throw Error('Recording outline must be anchored to the icon alone');
  });
  it('imports a generated WAV through the native picker and completes both stages',async()=>{
   const dir=mkdtempSync(path.join(tmpdir(),'xtalk-fixture-'));
@@ -73,6 +79,13 @@ describe('Offline native acceptance',()=>{
   const config=$('textarea[aria-label="Private MCP configuration"]');
   await config.waitForExist();
   const {command:exe,args,env}=JSON.parse(await config.getValue()).mcpServers['x-talk'];
+  // Reproduce an older manual Codex setup in the disposable test profile.
+  const root=env.XTALK_MCP_ROOT;
+  if(path.dirname(root)!==path.join(tmpdir(),'x-talk','.tmp') || !/^e2e-[0-9]+$/.test(path.basename(root)))throw Error('Not an isolated root');
+  await $('.credential-row select').selectByVisibleText('Codex (TOML)');
+  const toml=await config.getValue();
+  if(!toml.includes('[mcp_servers.x-talk]'))throw Error('Missing Codex settings');
+  writeFileSync(path.join(root,'mcp','test-profiles','.codex','config.toml'),toml);
   const requests=[
     ['initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'test',version:'1'}}],
     ['tools/list',{}],
@@ -93,6 +106,16 @@ describe('Offline native acceptance',()=>{
   await $('button=Revoke').click();
   await $('button=Revoke').waitForExist({reverse:true});
   if(!run().slice(2).every(result=>result.isError))throw Error('Revoked MCP token still worked');
+  await $('button[aria-label="Connect Codex"]').click();
+  const replace=$('button=Replace entry and reconnect');
+  await replace.waitForExist();
+  await expect(replace).not.toBeEnabled();
+  await $('.choices label:first-child input').click();
+  await replace.click();
+  await $('button=Revoke').waitForExist();
+  if(!run().slice(2).every(result=>result.isError))throw Error('Reconnection restored the revoked token');
+  await $('button=Revoke').click();
+  await $('button=Revoke').waitForExist({reverse:true});
   await $('button=General').click();
   await $('button[aria-label="Recorder"]').click();
  });

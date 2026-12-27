@@ -385,7 +385,8 @@
       aria-label="Recorder"
       title="Recorder"
       aria-current={view === 'record' ? 'page' : undefined}
-      ><Heart {recording} size={36} />{#if recording}<RecordingOutline />{/if}<span class="rail-label">Recorder</span></button
+      ><span class="recorder-icon"><Heart {recording} size={36} />{#if recording}<RecordingOutline />{/if}</span>
+      <span class="rail-label">Recorder</span></button
     >
     <div class="rail-divider"></div>
     <button

@@ -239,15 +239,81 @@ fn replace(temp: tempfile::NamedTempFile, path: &Path) -> Result<(), Error> {
 }
 
 impl Profile {
-    pub fn check_available(&self) -> Result<(), Error> {
-        if let Some(input) = read(&self.path)? {
-            let edit = if self.codex { codex_edit } else { json_edit };
-            // Exercise the same parser and conflict checks as the actual write.
-            let example =
-                serde_json::json!({"command":"","env":{"XTALK_MCP_ROOT":"","XTALK_MCP_TOKEN":""}});
-            edit(&input, Some(&example), None)?;
+    // A legacy manual grant has no managed row. Recognize only the exact
+    // standard server for this executable and library, with an inactive token.
+    pub fn preview(
+        &self,
+        db: &rusqlite::Connection,
+        root: &Path,
+    ) -> Result<(String, Option<String>), Error> {
+        let binding = self.binding();
+        let Some(input) = read(&self.path)? else {
+            return Ok((binding, None));
+        };
+        let edit = if self.codex { codex_edit } else { json_edit };
+        let exe = std::env::current_exe().map_err(|_| INVALID)?;
+        let mut expected = serde_json::json!({"command":exe,"args":["--mcp"],"env":{"XTALK_MCP_ROOT":root,"XTALK_MCP_TOKEN":""}});
+        match edit(&input, Some(&expected), None) {
+            Ok(_) => return Ok((binding, None)),
+            Err(CONFLICT) => {}
+            Err(err) => return Err(err),
         }
-        Ok(())
+        let (token, hash) = if self.codex {
+            let doc = input.parse::<DocumentMut>().map_err(|_| INVALID)?;
+            let item = &doc["mcp_servers"]["x-talk"];
+            let server = item.as_table().ok_or(CONFLICT)?;
+            let args = server
+                .get("args")
+                .and_then(|v| v.as_array())
+                .ok_or(CONFLICT)?;
+            let env = server
+                .get("env")
+                .and_then(|v| v.as_table_like())
+                .ok_or(CONFLICT)?;
+            if server.len() != 3
+                || server.get("command").and_then(|v| v.as_str()) != exe.to_str()
+                || args.len() != 1
+                || args.get(0).and_then(|v| v.as_str()) != Some("--mcp")
+                || env.len() != 2
+                || env.get("XTALK_MCP_ROOT").and_then(|v| v.as_str()) != root.to_str()
+            {
+                return Err(CONFLICT);
+            }
+            let token = env
+                .get("XTALK_MCP_TOKEN")
+                .and_then(|v| v.as_str())
+                .ok_or(CONFLICT)?;
+            (token.to_owned(), digest(fingerprint(item).as_bytes()))
+        } else {
+            let doc: Claude = serde_json::from_str(&input).map_err(|_| INVALID)?;
+            let servers: Value =
+                serde_json::from_str(doc.servers.ok_or(CONFLICT)?.get()).map_err(|_| INVALID)?;
+            let item = &servers["x-talk"];
+            let token = item["env"]["XTALK_MCP_TOKEN"].as_str().ok_or(CONFLICT)?;
+            expected["env"]["XTALK_MCP_TOKEN"] = Value::from(token);
+            if self.path.ends_with(".claude.json") && item.get("type").is_some() {
+                expected["type"] = Value::from("stdio");
+            }
+            if item != &expected {
+                return Err(CONFLICT);
+            }
+            (token.to_owned(), digest(item.to_string().as_bytes()))
+        };
+        let id = uuid::Uuid::parse_str(&token).map_err(|_| CONFLICT)?;
+        if id.get_version_num() != 4 || id.to_string() != token {
+            return Err(CONFLICT);
+        }
+        let active: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM grants WHERE secret=?1)",
+                [digest(token.as_bytes())],
+                |r| r.get(0),
+            )
+            .map_err(|_| INVALID)?;
+        if active {
+            return Err(CONFLICT);
+        }
+        Ok((digest(format!("{binding}:{hash}").as_bytes()), Some(hash)))
     }
 
     pub fn binding(&self) -> String {
@@ -258,7 +324,13 @@ impl Profile {
         let old = read(&self.path)?;
         let input = old.as_deref().unwrap_or(if self.codex { "" } else { "{}" });
         let edit = if self.codex { codex_edit } else { json_edit };
-        let (output, hash) = edit(input, entry, owned)?;
+        // Prepare replacement in memory so there is only one file write.
+        let (output, hash) = if entry.is_some() && owned.is_some() {
+            let (without_old, _) = edit(input, None, owned)?;
+            edit(&without_old, entry, None)?
+        } else {
+            edit(input, entry, owned)?
+        };
         // Validate the generated document and the ownership check before writing.
         if entry.is_some() {
             edit(&output, None, Some(&hash))?;
