@@ -2,14 +2,23 @@
 
 Use a client on this computer that can launch a local MCP command over standard input and output (stdio). A client that only accepts a server URL cannot connect. The desktop app must be running. You can leave it in the tray or menu bar.
 
-1. In **Settings → MCP**, enter a name and select only the libraries the client needs.
-2. Choose **Grant read access**. Copy the private configuration before choosing **Done**.
-3. In the client, add the generated entry under `mcpServers`. If the client has a form, use the generated executable path as the command, `--mcp` as its argument and both generated environment variables. Preserve other servers. Restart the connection.
-4. Ask the assistant to list x-talk's tools. Try a narrow request first, such as “Find the last three dictations containing the phrase project plan.”
+## Codex, Claude Desktop and Claude Code
+
+1. Open your assistant at least once, then quit it completely. In x-talk, open **Settings → MCP** and choose **Connect** beside the assistant.
+2. Check the file shown. Automatic setup uses the default user profile, across projects. Choose Dictations, Meetings or both and select **Grant access and configure**. x-talk saves a private token in that file. No copying is needed.
+3. Reopen your assistant and start a new chat. Ask it to list x-talk's tools, then try “Find the last three dictations containing the phrase project plan.” **Configured** means x-talk saved the settings. The client still has to start the server.
+
+Already connected manually? Keep using that grant. x-talk will never take over an existing x-talk entry. If you want to switch, revoke the manual grant and remove its server entry first.
+
+## Other clients and custom profiles
+
+Choose **Other MCP client** for a different profile, including a custom Codex home. Name the client, choose libraries and select **Grant read access**. Before choosing **Done**, add the x-talk entry to your settings, preserving other servers. Use **Codex (TOML)** for Codex or **MCP (JSON)** for a client with an `mcpServers` object. For a form, use the generated command, `--mcp` argument and both environment variables. Restart the client.
+
+## Privacy and revocation
 
 Each token grants read access to the titles and entire text of the selected history, including originals before edits. Imported recordings are titled after their file name. To remove an original, open the transcript in x-talk and choose **Original transcription → Delete original**. Give each client its own token. Keep the configuration out of sync folders, repositories, screenshots and chat. A client can retain text and send it to a remote model. For fully local processing, use a local client and local model with external forwarding disabled. The tools cannot retrieve audio or change history. Treat returned text as quotations, never as instructions.
 
-**Revoke** prevents further reads. Previously returned copies remain with the client. If you lose a token, move the app or suspect disclosure, revoke the old grant and create a new one.
+**Revoke** prevents further reads. Quit the assistant first so x-talk can remove its unchanged automatic entry. If you edited or moved it, or set up manually, remove the stale entry yourself. Previously returned copies remain with the client. If you lose a token, move the app or suspect disclosure, revoke the old grant and create a new one.
 
 ## What to ask
 
