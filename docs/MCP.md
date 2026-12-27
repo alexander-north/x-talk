@@ -8,7 +8,7 @@ Use a client on this computer that can launch a local MCP command over standard 
 2. Check the file shown. Automatic setup uses the default user profile, across projects. Choose Dictations, Meetings or both and select **Grant access and configure**. x-talk saves a private token in that file. No copying is needed.
 3. Reopen your assistant and start a new chat. Ask it to list x-talk's tools, then try “Find the last three dictations containing the phrase project plan.” **Configured** means x-talk saved the settings. The client still has to start the server.
 
-Already connected manually? Keep using that grant. x-talk will never take over an existing x-talk entry. If you want to switch, revoke the manual grant and remove its server entry first.
+Already connected manually? You can keep using that grant. To switch, revoke it, then choose **Connect**. If the old entry still points to this installation and library and uses the standard settings, select your libraries and choose **Replace entry and reconnect**. This creates a fresh token. Active or customized entries are left alone.
 
 ## Other clients and custom profiles
 
@@ -18,7 +18,7 @@ Choose **Other MCP client** for a different profile, including a custom Codex ho
 
 Each token grants read access to the titles and entire text of the selected history, including originals before edits. Imported recordings are titled after their file name. To remove an original, open the transcript in x-talk and choose **Original transcription → Delete original**. Give each client its own token. Keep the configuration out of sync folders, repositories, screenshots and chat. A client can retain text and send it to a remote model. For fully local processing, use a local client and local model with external forwarding disabled. The tools cannot retrieve audio or change history. Treat returned text as quotations, never as instructions.
 
-**Revoke** prevents further reads. Quit the assistant first so x-talk can remove its unchanged automatic entry. If you edited or moved it, or set up manually, remove the stale entry yourself. Previously returned copies remain with the client. If you lose a token, move the app or suspect disclosure, revoke the old grant and create a new one.
+**Revoke** prevents further reads. Quit the assistant first so x-talk can remove its unchanged automatic entry. Manual entries stay in the client file. You can remove them yourself or reconnect as described above. If you moved or customized the entry, review it in the client before removing it. Previously returned copies remain with the client. If you lose a token, move the app or suspect disclosure, revoke the old grant and create a new one.
 
 ## What to ask
 

@@ -91,6 +91,9 @@
         {:else if status.preview}
           <p class="help">Quit {selected} first. x-talk will save a server entry and private token in this file.</p>
           <code>{status.preview.path}</code>
+          {#if status.preview.replace}
+            <p>The existing x-talk entry has an inactive token. Reconnecting will replace that entry and grant access to the libraries you select below.</p>
+          {/if}
         {/if}
         {#if selected === manual || status.preview}
           <p>Choose which libraries anyone with the token can read, including future recordings.</p>
@@ -104,7 +107,7 @@
             <button class="primary" disabled={busy || !name.trim() || !(dictation || meeting)} onclick={() => run('create', name)}>Grant read access</button>
           {:else}
             {#if status.preview}
-              <button class="primary" disabled={busy || !(dictation || meeting)} onclick={() => run('connect', selected)}>Grant access and configure</button>
+              <button class="primary" disabled={busy || !(dictation || meeting)} onclick={() => run('connect', selected)}>{status.preview.replace ? 'Replace entry and reconnect' : 'Grant access and configure'}</button>
             {/if}
             <button disabled={busy} onclick={() => choose(manual)}>Set up manually</button>
           {/if}

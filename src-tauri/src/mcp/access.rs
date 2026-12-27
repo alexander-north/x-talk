@@ -126,8 +126,8 @@ fn update_access(
     match action {
         "preview" => {
             let target = setup::profile(dir, name)?;
-            target.check_available()?;
-            preview = json!({"path":target.path,"binding":target.binding()});
+            let (binding, old) = target.preview(&db, dir.parent().ok_or(DENIED)?)?;
+            preview = json!({"path":target.path,"binding":binding,"replace":old.is_some()});
         }
         "create" | "connect" => {
             let name = name.trim();
@@ -147,13 +147,14 @@ fn update_access(
             if action == "connect" {
                 let target = setup::profile(dir, name)?;
                 let binding = target.binding();
-                if destination != Some(binding.as_str()) {
+                let (confirmed, old) = target.preview(&tx, dir.parent().ok_or(DENIED)?)?;
+                if destination != Some(confirmed.as_str()) {
                     return Err("Review the configuration path again.");
                 }
                 if name == "Claude Code" {
                     entry["type"] = json!("stdio");
                 }
-                let hash = target.edit(Some(&entry), None)?;
+                let hash = target.edit(Some(&entry), old.as_deref())?;
                 if tx
                     .execute(
                         "INSERT INTO managed VALUES(?1,?2,?3)",
@@ -270,8 +271,23 @@ mod tests {
             assert!(call("connect", client, binding).is_err());
             assert_eq!(fs::read_to_string(&target.path).unwrap(), modified);
             assert_eq!(call("status", "", None).unwrap()["clients"], json!([]));
-            fs::write(&target.path, original).unwrap();
-            let result = call("connect", client, binding).unwrap();
+            // Simulate a standard entry left behind after revoking a manual grant.
+            fs::write(&target.path, &saved).unwrap();
+            let stale = call("preview", client, None).unwrap();
+            assert_eq!(stale["preview"]["replace"], true);
+            assert!(!stale.to_string().contains(&token));
+            assert!(call("connect", client, binding).is_err());
+            let confirmed = stale["preview"]["binding"].as_str();
+            fs::write(
+                &target.path,
+                saved.replace(&token, &uuid::Uuid::new_v4().to_string()),
+            )
+            .unwrap();
+            assert!(call("connect", client, confirmed).is_err());
+            fs::write(&target.path, &saved).unwrap();
+            let result = call("connect", client, confirmed).unwrap();
+            assert!(!fs::read_to_string(&target.path).unwrap().contains(&token));
+            assert!(call("preview", client, None).is_err());
             assert!(
                 call("revoke", result["clients"][0]["id"].as_str().unwrap(), None).unwrap()
                     ["warning"]
