@@ -1,5 +1,6 @@
 # Fewer steps, fewer surprises
 
+- **Connect an assistant.** Settings → MCP can configure Codex, Claude Desktop or Claude Code after you review the file and choose libraries. Other MCP clients can still use manual setup.
 - **Unsaved edits are safe.** Closing the recording editor or leaving a meeting with unsaved text now asks before discarding it.
 - **Easier setup.** The recorder tells you when an API key is missing and takes you there. The first key you add is used right away.
 - **Meetings remember your devices.** Your microphone, system audio and output choices are kept. Meetings use your dictation microphone until you pick another.

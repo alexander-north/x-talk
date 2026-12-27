@@ -71,7 +71,7 @@ For related ideas, choose **Settings → General → Semantic search** and downl
 
 ## Connect a local AI assistant
 
-In **Settings → MCP**, name a trusted client, choose Dictations and/or Meetings and select **Grant read access**. Copy the one-time JSON into your client's local stdio MCP settings. For clients with separate fields, use the generated command, arguments and environment. Keep the token private. Leave x-talk running in the tray. **Revoke** stops new reads. Clients can retain results and forward them to a hosted model.
+In **Settings → MCP**, choose **Connect** beside Codex, Claude Desktop or Claude Code. Quit the assistant, review the file and choose libraries, then select **Grant access and configure**. Reopen the assistant. For custom setups, **Other MCP client** provides private JSON or Codex TOML. Leave x-talk running in the tray. **Revoke** stops new reads. Clients can retain results and forward them to a hosted model.
 
 Try “Find my five longest dictations from last week” or “How often did I say ‘um’ per thousand words?” Search checks both your dictation transcript and its current cleaned output. Each recording appears once. Ask for the transcript alone to verify what was said. See the [local assistant guide](docs/MCP.md) for examples and troubleshooting. In **Manage speakers**, choose **This is me** for personal meeting searches. Access includes titles and saved originals, even after edits. Open a transcript to view or delete its original. From this version onward, x-talk keeps the first successful transcription it receives per dictation until you delete it, the entry or all dictations.
 

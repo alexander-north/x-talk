@@ -44,6 +44,28 @@ describe('Offline native acceptance',()=>{
  it('authorizes a local MCP client, reads synthetic text and revokes access', async()=>{
   await $('button[aria-label="Settings"]').click();
   await $('button=MCP').click();
+  await $('button=Other MCP client').waitForExist();
+  await browser.saveScreenshot('.tmp/mcp-assistants.png');
+  for(const client of ['Codex','Claude Desktop','Claude Code']){
+    const connect=$('button[aria-label="Connect '+client+'"]');
+    await connect.click();
+    const grant=$('button=Grant access and configure');
+    await grant.waitForExist();
+    await expect(grant).not.toBeEnabled();
+    if(!((await $('.credential-row code').getText()).includes('test-profiles')))throw Error('Profile was not isolated');
+    if(client==='Codex'){
+      await $('.credential-row').$('button=Cancel').click();
+      await connect.click();
+      await grant.waitForExist();
+    }
+    await $('.choices label:first-child input').click();
+    await grant.click();
+    await $('button=Revoke').waitForExist();
+    await expect($('textarea[aria-label="Private MCP configuration"]')).not.toExist();
+    await $('button=Revoke').click();
+    await connect.waitForExist();
+  }
+  await $('button=Other MCP client').click();
   await $('input[placeholder="My local assistant"]').setValue('Offline client');
   await $('.choices label:first-child input').click();
   await browser.saveScreenshot('.tmp/mcp-settings.png');

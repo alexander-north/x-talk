@@ -6,6 +6,8 @@ mod history;
 mod model;
 mod query;
 mod ranking;
+#[cfg(any(test, feature = "desktop"))]
+mod setup;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "desktop")]

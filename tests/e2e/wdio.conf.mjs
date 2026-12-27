@@ -14,6 +14,9 @@ export const config = {
   const feedback=process.env.XTALK_E2E_STOP==='1' && specs.some(file=>file.endsWith('/feedback.mjs') || file.endsWith('\\feedback.mjs'));
   const data=path.join(tmpdir(), 'x-talk', '.tmp', `e2e-${Date.now()}`);
   if(isolated) {
+   const profiles=path.join(data,'mcp','test-profiles');
+   for(const dir of ['.codex','Claude'])mkdirSync(path.join(profiles,dir),{recursive:true});
+   writeFileSync(path.join(profiles,'.claude.json'),'{}');
    if(process.env.XTALK_E2E_OFFLINE==='1' && process.env.XTALK_TEST_MODEL_DIR){
     const target=path.join(data,'mcp');mkdirSync(target,{recursive:true});
     for(const name of ['model.safetensors','vocab.txt'])copyFileSync(path.join(process.env.XTALK_TEST_MODEL_DIR,name),path.join(target,name));
