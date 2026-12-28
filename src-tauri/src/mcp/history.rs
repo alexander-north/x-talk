@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::Path,
 };
-const UNAVAILABLE: Error = "Library unavailable or changed. Retry the query.";
+pub(super) const UNAVAILABLE: Error = "Library unavailable or changed. Retry the query.";
 /// Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Khmer, Burmese.
 fn spaceless(c: char) -> bool {
     matches!(c,

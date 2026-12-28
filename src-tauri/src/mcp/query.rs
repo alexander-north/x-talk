@@ -186,17 +186,10 @@ pub fn run(index: &mut Index, name: &str, args: &Value) -> Result<Value, Error> 
         }
         if stats {
             counts.add(length, occurrences);
-            let date = if f.added {
-                Some(&d.added)
-            } else {
-                d.date.as_ref()
-            };
-            let month = date
-                .map(|s| {
-                    DateTime::parse_from_rfc3339(s)
-                        .map(|x| x.with_timezone(&chrono::Local).format("%Y-%m").to_string())
-                        .unwrap_or_else(|_| s.chars().take(7).collect())
-                })
+            let month = f
+                .date(d)
+                .and_then(super::coverage::local_day)
+                .map(|day| day.format("%Y-%m").to_string())
                 .unwrap_or_else(|| "unknown".into());
             months.entry(month).or_default().add(length, occurrences);
         } else if let Some(evidence) = best.winner {

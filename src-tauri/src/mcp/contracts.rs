@@ -534,6 +534,63 @@ fn all_scopes_overview_and_revocation() {
 }
 
 #[test]
+fn revocation_wins_over_refresh_failure_and_drops_cached_text() {
+    let (dir, db) = history(&[("a", "Title", "unpublished draft")]);
+    let host = access::Host::new(dir.path());
+    let grants = host.db().unwrap();
+    grants
+        .execute_batch("INSERT INTO grants VALUES('test','test','test',1,0)")
+        .unwrap();
+    DURING.set(Some(Box::new(move || {
+        grants.execute_batch("DELETE FROM grants").unwrap();
+        db.execute_batch("ALTER TABLE entries RENAME TO offline_entries")
+            .unwrap();
+    })));
+    let mut index = history::Index::default();
+    let req = json!({"method":"tools/call","id":1,"params":{
+        "name":"read_history_batch",
+        "arguments":{"items":[{"id":"a","revision":1}]}
+    }});
+    let reply = dispatch(&req, &mut index, dir.path(), "test");
+    assert_eq!(reply["result"]["isError"], true);
+    assert!(!reply.to_string().contains("unpublished draft"));
+    assert!(index.docs.is_empty());
+    assert_eq!(reply["result"]["content"][0]["text"], access::DENIED);
+}
+
+#[test]
+fn unavailable_library_clears_a_previously_populated_index() {
+    let (dir, db) = history(&[("a", "Title", "garden")]);
+    let host = access::Host::new(dir.path());
+    host.db()
+        .unwrap()
+        .execute_batch("INSERT INTO grants VALUES('test','test','test',1,0)")
+        .unwrap();
+    let mut index = history::Index::default();
+    let req = json!({"method":"tools/call","id":1,"params":{"name":"history_overview"}});
+    let first = dispatch(&req, &mut index, dir.path(), "test");
+    assert_eq!(
+        first["result"]["structuredContent"]["libraries"]["dictation"]["readable_records"],
+        1
+    );
+    assert_eq!(index.docs.len(), 1);
+    db.execute_batch("ALTER TABLE entries RENAME TO offline_entries")
+        .unwrap();
+    let failed = dispatch(&req, &mut index, dir.path(), "test");
+    assert_eq!(failed["result"]["isError"], true);
+    assert!(index.docs.is_empty());
+}
+
+#[test]
+fn invalid_dates_never_become_free_form_statistics_keys() {
+    let mut index = history::Index::default();
+    dict(&mut index, "a", "microphone", "invalid metadata", "garden");
+    let stats = query::run(&mut index, "history_stats", &json!({"phrase":"garden"})).unwrap();
+    assert_eq!(stats["months"]["unknown"]["records"], 1);
+    assert!(!stats.to_string().contains("invalid"));
+}
+
+#[test]
 fn concurrent_changes_are_rechecked_before_returning_results() {
     let (dir, db) = history(&[("a", "Title", "initial")]);
     let host = access::Host::new(dir.path());
