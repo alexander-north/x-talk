@@ -93,12 +93,26 @@ describe('Offline native acceptance',()=>{
     ['tools/call',{name:'read_history',arguments:{id:entry.id,revision:entry.revision,field:'original'}}],
     ['tools/call',{name:'history_stats',arguments:{phrase:'raw'}}],
     ['tools/call',{name:'search_history',arguments:{phrase:'synthetic wav'}}],
+    ['tools/call',{name:'history_overview',arguments:{}}],
+    ['tools/call',{name:'read_history_batch',arguments:{items:[{id:entry.id,revision:entry.revision},{id:entry.id,revision:entry.revision+1}]}}],
+    ['tools/call',{name:'history_context',arguments:{id:entry.id,revision:entry.revision}}],
+    ['tools/call',{name:'search_history',arguments:{topic:'raw transcript',excerpt_chars:6}}],
+    ['tools/call',{name:'search_history',arguments:{filter:{from:'2026-06-04',until:'2026-06-02'}}}],
   ];
   const input=requests.map(([method,params],id)=>JSON.stringify({jsonrpc:'2.0',method,params,id})).join('\n')+'\n';
   const run=()=>execFileSync(exe,args,{env:{...process.env,...env},encoding:'utf8',timeout:30000,input})
     .trim().split('\n').map(line=>JSON.parse(line).result);
-  const [,list,search,read,stats,titled]=run();
-  if(list.tools.length!==3 || search.structuredContent?.results[0]?.id!==entry.id ||
+  const [,list,search,read,stats,titled,overview,batch,context,topic,invalid]=run();
+  const model=Boolean(process.env.XTALK_TEST_MODEL_DIR);
+  const summary=overview.structuredContent;
+  if(summary?.semantic_available!==model || summary.libraries.meeting || summary.libraries.dictation.readable_records!==1 ||
+     JSON.stringify(summary).includes(entry.id) || JSON.stringify(summary).includes(entry.transcript) ||
+     batch.structuredContent?.items[0]?.parts[0]?.text!==entry.transcript || batch.structuredContent.items[1].status!=='stale' ||
+     context.structuredContent?.records[0]?.anchor!==true || topic.structuredContent?.results[0]?.match.text.length!==6 ||
+     topic.structuredContent.mode!==(model?'hybrid':'keyword_only') || !invalid.isError ||
+     search.structuredContent?.coverage.eligible_records!==1 || search.structuredContent.results[0].match.reason!=='phrase')
+    throw Error('Unexpected history contract');
+  if(list.tools.length!==6 || search.structuredContent?.results[0]?.id!==entry.id ||
      read.structuredContent?.parts[0]?.text!==entry.transcript ||
      stats.structuredContent?.total.occurrences!==1 ||
      titled.structuredContent?.results[0]?.match.field!=='title')throw Error('MCP results did not match imported text');
