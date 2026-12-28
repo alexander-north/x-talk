@@ -194,18 +194,13 @@ impl Doc {
 }
 #[derive(Default)]
 pub struct Index {
+    pub scope: (bool, bool),
     pub docs: BTreeMap<String, Doc>,
     pub model: Option<Model>,
     /// Records this version cannot read, by revision. They never hide the rest.
     pub unreadable: BTreeMap<String, u64>,
 }
 impl Index {
-    pub fn revisions(&self) -> Vec<(String, u64)> {
-        self.docs
-            .iter()
-            .map(|(id, d)| (id.clone(), d.revision))
-            .collect()
-    }
     pub fn refresh(&mut self, root: &Path, scope: (bool, bool)) -> Result<(), Error> {
         self.refresh_with(root, scope, |_| Ok(())).map(|_| ())
     }
@@ -215,7 +210,13 @@ impl Index {
         scope: (bool, bool),
         mut prepare: impl FnMut(&mut Doc) -> Result<(), Error>,
     ) -> Result<bool, Error> {
-        let mut changed = false;
+        // Cached IDs and revisions are only meaningful inside the same grant scope.
+        let mut changed = self.scope != scope;
+        if changed {
+            self.docs.clear();
+            self.unreadable.clear();
+            self.scope = scope;
+        }
         let mut live = HashSet::new();
         for (enabled, file, list, get, meeting) in [
             (

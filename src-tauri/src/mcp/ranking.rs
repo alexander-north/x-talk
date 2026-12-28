@@ -8,7 +8,7 @@ use std::{collections::HashMap, ops::Range};
 /// Words considered together for keyword coverage. Short consecutive turns share a passage.
 const PASSAGE: usize = 80;
 /// Overlapping word windows compared by meaning. An averaged vector blurs in longer text.
-const WINDOW: usize = 24;
+pub(super) const WINDOW: usize = 24;
 pub(super) const STEP: usize = WINDOW / 2;
 /// Window `i` starts at word `i * STEP`.
 pub fn windows(length: usize) -> impl ExactSizeIterator<Item = Range<usize>> {
@@ -148,6 +148,7 @@ pub fn passages(parts: &[Part], accept: impl Fn(&Part) -> bool) -> Vec<Vec<Span>
 
 pub struct Topic<'a> {
     pub terms: Vec<Term>,
+    weights: Vec<f32>,
     semantic: Option<(&'a Model, Vector)>,
 }
 impl<'a> Topic<'a> {
@@ -159,9 +160,38 @@ impl<'a> Topic<'a> {
         let semantic = model
             .filter(|m| terms.iter().any(|t| known(t, m)))
             .map(|m| (m, m.encode(terms.iter().flat_map(|t| &t.0))));
-        Self { terms, semantic }
+        Self {
+            weights: vec![1.; terms.len()],
+            terms,
+            semantic,
+        }
     }
 
+    /// Count documents, not repetitions. Restrict frequencies to the same
+    /// grant, field, speaker and filters as the query. Missing words are neutral.
+    pub fn weight(
+        &mut self,
+        docs: &[(&mut super::history::Doc, usize)],
+        accept: impl Fn(&Part) -> bool,
+    ) {
+        if self.terms.len() < 2 {
+            return;
+        }
+        let n = docs.len() as f32;
+        for (term, weight) in self.terms.iter().zip(&mut self.weights) {
+            let df = docs
+                .iter()
+                .filter(|(d, _)| {
+                    d.parts
+                        .iter()
+                        .any(|p| accept(p) && p.tokens.windows(term.0.len()).any(|w| w == term.0))
+                })
+                .count();
+            if df > 0 {
+                *weight = 1. + ((n + 1.) / (df as f32 + 1.)).ln().min(4.)
+            }
+        }
+    }
     pub fn enabled(&self) -> bool {
         self.semantic.is_some()
     }
@@ -198,88 +228,122 @@ impl<'a> Topic<'a> {
             })
             .max_by(|a, b| a.0.total_cmp(&b.0));
         let similarity = near.map_or(0., |n| n.0);
-        let text = |s: &Span| -> Vec<&str> {
-            parts[s.part].tokens[s.words.clone()]
-                .iter()
-                .map(String::as_str)
-                .collect()
-        };
-        let words = passage.iter().flat_map(text).collect::<Vec<_>>();
-        let overlap = self
-            .terms
-            .iter()
-            .filter(|t| t.position(&words).is_some())
-            .count();
-        // One incidental word in a multi-term query is weak evidence.
-        if self.enabled() && self.terms.len() > 2 && overlap == 1 && similarity < 0.20 {
-            return;
-        }
-        let required = passage
+        let phrase = passage
             .iter()
             .find_map(|s| phrases.get(&s.part).map(|word| (s.part, *word)));
-        // Quote the turn that shares the most terms, from the first of them.
-        let shared = || {
-            let mut found = (0, passage[0].part, passage[0].words.start);
-            for s in passage {
-                let words = text(s);
-                let at: Vec<_> = self
-                    .terms
-                    .iter()
-                    .filter_map(|t| t.position(&words))
-                    .collect();
-                if at.len() > found.0 {
-                    found = (at.len(), s.part, s.words.start + at.iter().min().unwrap());
+        // Keep the real scoring locations even when the excerpt quotes a
+        // required phrase elsewhere. Never construct a term across two turns.
+        let mut keywords = Vec::new();
+        let mut best_span = 0;
+        let mut anchor = None;
+        let mut proximity = 0f32;
+        for span in passage {
+            let words = parts[span.part].tokens[span.words.clone()]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            let mut first = usize::MAX;
+            let mut last = 0;
+            let mut count = 0;
+            for (i, term) in self.terms.iter().enumerate() {
+                if let Some(pos) = term.position(&words) {
+                    first = first.min(pos);
+                    last = last.max(pos);
+                    count += 1;
+                    if !keywords.iter().any(|&(t, _, _)| t == i) {
+                        keywords.push((i, span.part, span.words.start + pos));
+                    }
                 }
             }
-            (found.1, found.2)
-        };
-        if overlap > 0 {
-            let coverage = overlap as f32 / self.terms.len() as f32;
-            best.lexical(coverage, similarity, || required.unwrap_or_else(shared));
-        }
-        if let Some((score, part, word)) = near {
-            best.semantic(score, required.unwrap_or((part, word)));
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct Candidates {
-    lexical: Option<(f32, usize, usize)>,
-    pub semantic: Option<(f32, usize, usize)>,
-}
-impl Candidates {
-    pub fn lexical(&mut self, coverage: f32, similarity: f32, at: impl FnOnce() -> (usize, usize)) {
-        // Suppress isolated weak overlaps in long questions. A high cosine
-        // score can still qualify a window independently of its wording.
-        if coverage >= 0.25 || similarity >= 0.2 {
-            let score = 0.55 * coverage + similarity.max(0.);
-            if self.lexical.is_none_or(|v| score > v.0) {
-                let (part, word) = at();
-                self.lexical = Some((score, part, word))
+            if count > best_span {
+                best_span = count;
+                anchor = Some((span.part, span.words.start + first));
+            }
+            if count >= 2 {
+                proximity = proximity.max((count - 1) as f32 / (last - first).max(1) as f32);
             }
         }
-    }
-    fn semantic(&mut self, similarity: f32, (part, word): (usize, usize)) {
-        if similarity >= MIN_SIMILARITY && self.semantic.is_none_or(|v| similarity > v.0) {
-            self.semantic = Some((similarity, part, word));
+        let semantic = near
+            .filter(|(s, _, _)| *s >= MIN_SIMILARITY)
+            .map(|(_, i, w)| (i, w));
+        if let Some(at) = semantic {
+            best.offer(Evidence {
+                score: similarity,
+                phrase,
+                semantic: Some(at),
+                ..Default::default()
+            });
         }
-    }
-    pub fn winner(&self) -> Option<(f32, usize, usize)> {
-        match (self.lexical, self.semantic) {
-            (Some(a), Some(b)) if b.0 > a.0 => Some(b),
-            (Some(a), _) => Some(a),
-            (_, b) => b,
+        let overlap = keywords.len();
+        if overlap == 0
+            || (self.enabled() && self.terms.len() > 2 && overlap == 1 && similarity < 0.20)
+        {
+            return;
         }
+        let coverage = overlap as f32 / self.terms.len() as f32;
+        if coverage < 0.25 && similarity < 0.2 {
+            return;
+        }
+        let weighted = keywords
+            .iter()
+            .map(|&(i, _, _)| self.weights[i])
+            .sum::<f32>()
+            / self.weights.iter().sum::<f32>();
+        let score = 0.55 * weighted + 0.22 * proximity * coverage + similarity.max(0.);
+        best.offer(Evidence {
+            score,
+            phrase,
+            keyword: anchor,
+            keywords,
+            semantic,
+            browse: None,
+        });
     }
 }
 
+pub type Location = (usize, usize); // Part index and token index within that part.
+#[derive(Default, Clone, Debug)]
+pub struct Evidence {
+    pub score: f32,
+    pub phrase: Option<Location>,
+    pub keyword: Option<Location>,
+    pub keywords: Vec<(usize, usize, usize)>,
+    pub semantic: Option<Location>,
+    pub browse: Option<Location>,
+}
+impl Evidence {
+    pub fn anchor(&self) -> Location {
+        self.phrase
+            .or(self.keyword)
+            .or(self.semantic)
+            .or(self.browse)
+            .expect("a hit has a location")
+    }
+}
+#[derive(Default)]
+pub struct Candidates {
+    pub winner: Option<Evidence>,
+    pub semantic: Option<Evidence>,
+}
+impl Candidates {
+    pub fn offer(&mut self, e: Evidence) {
+        if e.semantic.is_some()
+            && e.keyword.is_none()
+            && self.semantic.as_ref().is_none_or(|s| s.score < e.score)
+        {
+            self.semantic = Some(e.clone());
+        }
+        if self.winner.as_ref().is_none_or(|s| s.score < e.score) {
+            self.winner = Some(e);
+        }
+    }
+}
 pub struct Hit {
     pub id: String,
     pub length: usize,
     pub date: Option<String>,
-    pub evidence: (f32, usize, usize),
-    pub semantic: Option<(f32, usize, usize)>,
+    pub evidence: Evidence,
+    pub semantic: Option<Evidence>,
 }
 
 // Preserve the first three blended hits. Include the two strongest semantic
@@ -291,7 +355,7 @@ pub fn merge(hits: &mut [Hit]) {
     }
     let mut semantic: Vec<_> = hits
         .iter()
-        .filter_map(|h| h.semantic.map(|s| (s.0, h.id.as_str())))
+        .filter_map(|h| h.semantic.as_ref().map(|s| (s.score, h.id.as_str())))
         .collect();
     semantic.sort_by(|a, b| b.0.total_cmp(&a.0));
     let shortlist: Vec<_> = semantic.iter().take(2).map(|v| v.1.to_owned()).collect();
@@ -299,7 +363,7 @@ pub fn merge(hits: &mut [Hit]) {
         let pos = hits.iter().position(|h| h.id == *id).unwrap();
         let dest = 3 + rank;
         if pos > dest {
-            hits[pos].evidence = hits[pos].semantic.unwrap();
+            hits[pos].evidence = hits[pos].semantic.take().unwrap();
             hits[dest..=pos].rotate_right(1);
         }
     }

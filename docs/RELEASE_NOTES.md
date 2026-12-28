@@ -1,5 +1,6 @@
 # Fewer steps, fewer surprises
 
+- **Search your history with an assistant.** Get context around a dictation, read several records together and check how much history was eligible. Topic searches now explain the match and favour distinctive words that appear close together.
 - **Reconnect an assistant.** After revoking manual access, you can replace the old standard entry when you reconnect. The recording outline now stays around the heart and clear of its label.
 - **Connect an assistant.** Settings → MCP can configure Codex, Claude Desktop or Claude Code after you review the file and choose libraries. Other MCP clients can still use manual setup.
 - **Unsaved edits are safe.** Closing the recording editor or leaving a meeting with unsaved text now asks before discarding it.

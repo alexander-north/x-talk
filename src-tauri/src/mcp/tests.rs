@@ -1,19 +1,39 @@
 use super::*;
+#[path = "contracts.rs"]
+mod contracts;
+#[path = "evaluation.rs"]
+mod evaluation;
+thread_local! {
+ static DURING:std::cell::RefCell<Option<Box<dyn FnOnce()>>>=const{std::cell::RefCell::new(None)};
+}
+pub(super) fn during_call() {
+    if let Some(work) = DURING.take() {
+        work()
+    }
+}
 use crate::domain::Entry;
 use crate::meetings::domain::*;
 use rusqlite::Connection;
 
 #[test]
 fn semantic_candidates_survive_partial_keyword_matches_in_stable_order() {
-    use ranking::{merge, Hit};
+    use ranking::{merge, Evidence, Hit};
     let mut hits: Vec<_> = (0..8)
         .map(|i| Hit {
             id: i.to_string(),
             date: None,
             length: 9,
-            evidence: (1. - i as f32 * 0.01, 0, 0),
+            evidence: Evidence {
+                score: 1. - i as f32 * 0.01,
+                browse: Some((0, 0)),
+                ..Default::default()
+            },
             semantic: match i {
-                6 | 7 => Some((0.6, 1, 80)),
+                6 | 7 => Some(Evidence {
+                    score: 0.6,
+                    semantic: Some((1, 80)),
+                    ..Default::default()
+                }),
                 _ => None,
             },
         })
@@ -21,7 +41,7 @@ fn semantic_candidates_survive_partial_keyword_matches_in_stable_order() {
     merge(&mut hits);
     let ids: Vec<_> = hits.iter().map(|h| h.id.as_str()).collect();
     assert_eq!(ids, ["0", "1", "2", "6", "7", "3", "4", "5"]);
-    assert_eq!(hits[3].evidence, (0.6, 1, 80));
+    assert_eq!(hits[3].evidence.anchor(), (1, 80));
 }
 
 #[test]
@@ -40,8 +60,17 @@ fn topic_and_phrase_search_both_current_fields_without_counting_twice() {
         concise
     );
     assert_eq!(concise["matches"], 1);
+    let transformed = search(json!({"phrase":"website"}));
+    assert_eq!(transformed["results"][0]["match"]["field"], "transformed");
+    assert_eq!(
+        transformed["coverage"]["fields"],
+        json!(["transcript", "transformed", "title"])
+    );
     assert_eq!(concise["results"][0]["match"]["field"], "transformed");
     assert_eq!(concise["results"][0]["words"], 4);
+    let scoped = json!({"phrase":"website","filter":{"field":"transcript"}});
+    let found = search(scoped.clone());
+    assert_eq!(found["matches"], 0);
     assert_eq!(search(json!({"phrase":"company"}))["matches"], 1);
     assert_eq!(
         search(json!({"phrase":"company"}))["results"][0]["match"]["field"],
@@ -61,6 +90,10 @@ fn topic_and_phrase_search_both_current_fields_without_counting_twice() {
         search(json!({"topic":"website","filter":{"field":"transformed","min_words":5}}))
             ["matches"],
         1
+    );
+    assert_eq!(
+        query::run(&mut index, "history_stats", &scoped).unwrap()["total"]["records_with_hits"],
+        found["matches"]
     );
     assert_eq!(
         query::run(&mut index, "history_stats", &json!({"phrase":"company"})).unwrap()["total"]
