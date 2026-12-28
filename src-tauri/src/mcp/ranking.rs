@@ -33,65 +33,140 @@ impl Term {
     }
 }
 
-// Keep names, negations and time words. Only trim framing in a topic,
-// never in a phrase constraint or a statistics request.
-pub fn focus(mut words: Vec<String>) -> Vec<Term> {
-    if words.len() > 1 {
-        for prefix in [
+const STOP: &[&str] = &[
+    "a", "an", "and", "or", "the", "of", "to", "is", "was", "in", "for", "on", "it", "with", "i",
+    "we", "you", "my", "that", "this", "are", "at", "from", "be", "by",
+];
+// Only strip a lead-in when the rest contains a topic. In particular, do not
+// drop names, time qualifiers or negatives that occur before "about".
+fn strip_request(words: &mut Vec<String>) {
+    if words.len() < 2 {
+        return;
+    }
+    let mut start = 0;
+    for alternatives in [
+        &["please"][..],
+        &["can you", "could you", "would you", "will you"][..],
+        &["please"][..],
+        &[
             "show me",
             "find me",
             "look for",
             "search for",
-            "what did i say",
-            "when did i talk",
+            "look up",
+            "remind me",
+            "tell me",
+            "pull up",
+            "bring up",
             "find",
-        ] {
-            let prefix = prefix.split_whitespace();
-            let n = prefix.clone().count();
-            if words.len() > n && words.iter().take(n).map(String::as_str).eq(prefix) {
-                words.drain(..n);
+        ][..],
+    ] {
+        for prefix in alternatives {
+            let parts = prefix.split_whitespace();
+            let n = parts.clone().count();
+            if words.len() > start + n
+                && words[start..].iter().take(n).map(String::as_str).eq(parts)
+            {
+                start += n;
                 break;
             }
         }
-        const FRAMING: &[&str] = &[
-            "the",
-            "that",
-            "my",
-            "thing",
-            "i",
-            "we",
-            "talked",
-            "spoke",
-            "dictate",
-            "dictated",
-            "said",
-            "all",
-            "conversations",
-            "conversation",
-            "dictations",
-            "dictation",
-            "meetings",
-            "meeting",
-            "transcripts",
-            "transcript",
-            "where",
-            "discussed",
-            "did",
-            "what",
-            "say",
-            "talk",
-            "please",
-        ];
-        if let Some(i) = words.iter().position(|s| s == "about") {
-            if i + 1 < words.len() && words[..i].iter().all(|s| FRAMING.contains(&s.as_str())) {
-                words.drain(..=i);
+    }
+    // A reference to a recording is framing only with a connector. Keep
+    // "meeting minutes" and "notes app" when they are the subject.
+    let mut wrapper = false;
+    for (i, word) in words.iter().enumerate().skip(start) {
+        match word.as_str() {
+            "about" | "regarding" | "concerning" => {
+                start = i + 1;
+                break;
             }
+            "on" | "where" if wrapper => {
+                start = i + 1;
+                break;
+            }
+            "meeting" | "meetings" | "recording" | "recordings" | "dictation" | "dictations"
+            | "transcript" | "transcripts" | "conversation" | "conversations" | "note"
+            | "notes" | "bit" | "part" | "thing" => wrapper = true,
+            "i" | "we" | "my" | "our" | "the" | "a" | "all" | "that" | "any" | "when" | "where"
+            | "what" | "did" | "was" | "were" | "ever" | "say" | "said" | "saying" | "talk"
+            | "talked" | "talking" | "spoke" | "discuss" | "discussed" | "dictate" | "dictated"
+            | "mention" | "mentioned" => {}
+            _ => break,
         }
     }
-    const STOP: &[&str] = &[
-        "a", "an", "and", "or", "the", "of", "to", "is", "was", "in", "for", "on", "it", "with",
-        "i", "we", "you", "my", "that", "this", "are", "at", "from", "be", "by",
-    ];
+    // Recognize a question by its auxiliary, so "Who concert" and
+    // "what if scenarios" remain literal topics.
+    let at = |i| words.get(i).map_or("", String::as_str);
+    let wh = matches!(
+        at(start),
+        "what" | "why" | "where" | "who" | "how" | "when" | "which"
+    );
+    let aux = start + usize::from(wh);
+    let question = matches!(
+        at(aux),
+        "did" | "does" | "do" | "was" | "were" | "is" | "are"
+    );
+    if question {
+        start = aux + 1;
+    }
+    if (question || start > 0) && matches!(at(start), "i" | "we" | "you") {
+        start += 1;
+        if at(start) == "ever" {
+            start += 1;
+        }
+        if matches!(
+            at(start),
+            "mention" | "mentioned" | "discuss" | "discussed" | "say" | "said" | "saying"
+        ) {
+            start += 1;
+        }
+    }
+    let end = words.len() - usize::from(words.last().is_some_and(|w| w == "please"));
+    if start >= end || words[start..end].iter().all(|w| STOP.contains(&w.as_str())) {
+        return;
+    }
+    words.truncate(end);
+    words.drain(..start);
+    // Pronouns and helper verbs in long questions can crowd out the
+    // subject in both lexical coverage and the averaged embedding.
+    if start > 0 && words.len() >= 4 {
+        const FILLER: &[&str] = &[
+            "me",
+            "our",
+            "your",
+            "they",
+            "their",
+            "them",
+            "its",
+            "something",
+            "anything",
+            "some",
+            "just",
+            "really",
+            "so",
+            "do",
+            "did",
+            "does",
+            "were",
+            "been",
+            "could",
+            "would",
+        ];
+        let substantive = |w: &String| !FILLER.contains(&w.as_str());
+        if words
+            .iter()
+            .filter(|w| substantive(w) && !STOP.contains(&w.as_str()))
+            .count()
+            >= 2
+        {
+            words.retain(substantive);
+        }
+    }
+}
+
+pub fn focus(mut words: Vec<String>) -> Vec<Term> {
+    strip_request(&mut words);
     let content = |w: &String| !STOP.contains(&w.as_str());
     if words.iter().any(content) {
         words.retain(content);

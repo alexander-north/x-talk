@@ -45,6 +45,67 @@ fn semantic_candidates_survive_partial_keyword_matches_in_stable_order() {
 }
 
 #[test]
+fn conversational_topics_keep_qualifiers_and_literal_constraints() {
+    let focused = |text: &str| {
+        ranking::focus(history::words(text))
+            .into_iter()
+            .map(|term| term.0.concat())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for (request, expected) in [
+        (
+            "Would you please find my notes about not buying paint on Friday?",
+            "not buying paint friday",
+        ),
+        ("Where did we mention the old violin?", "old violin"),
+        (
+            "What did Morgan say about the lights?",
+            "morgan say about lights",
+        ),
+        (
+            "Why did our kitchen lights just flicker?",
+            "kitchen lights flicker",
+        ),
+        (
+            "Remind me what we said about meeting on Wednesday",
+            "meeting wednesday",
+        ),
+        ("Did we ever discuss zyqvdgpxtr?", "zyqvdgpxtr"),
+        ("What if scenarios", "what if scenarios"),
+        ("Who concert", "who concert"),
+        (
+            "Where did I mention our US shipping rules?",
+            "us shipping rules",
+        ),
+        ("Meeting minutes", "meeting minutes"),
+        ("What did I say?", "what did say"),
+        ("Could you find my notes on 北京?", "北京"),
+    ] {
+        assert_eq!(focused(request), expected, "{request}");
+    }
+    let mut idx = index_of(vec![
+        meeting("Report", None, &[("A", "the old violin was missing")]),
+        meeting(
+            "Prompt",
+            None,
+            &[("A", "where did we mention the old violin")],
+        ),
+    ]);
+    let phrase = json!({"phrase":"where did we mention the old violin"});
+    assert_eq!(search(&mut idx, phrase.clone())["matches"], 1);
+    let counts = query::run(&mut idx, "history_stats", &phrase).unwrap();
+    assert_eq!(counts["total"]["occurrences"], 1);
+    assert_eq!(counts["total"]["records"], 2);
+    let found = search(
+        &mut idx,
+        json!({"topic":"Where did we mention the old violin?", "phrase":"missing"}),
+    );
+    assert_eq!(titles(&found), ["Report"]);
+    assert_eq!(found["results"][0]["match"]["keywords"][0]["term"], "old");
+}
+
+#[test]
 fn topic_and_phrase_search_both_current_fields_without_counting_twice() {
     let mut e = Entry::new("sample".into(), "microphone", "title".into(), None, 12., 5);
     e.transcript = Some("company site and um".into());

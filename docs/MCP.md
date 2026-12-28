@@ -46,7 +46,7 @@ For example, these are arguments to `search_history` for a single morning. The c
 
 The start is inclusive and the end exclusive. Dates without a time use local calendar days. A meeting with only a date cannot match an hour range. Use added date for undated imports. Keep the same filters when paging.
 
-Topic matches are suggestions. Use a phrase for required consecutive whole words. Search checks titles, current dictations and their current cleaned outputs together. Chinese, Japanese and Thai phrases match by character. Related topics need the optional English model. Read and statistics default to the transcript. Transcription services may omit filler words. Original dictations are available only when retained at transcription time.
+Topic matches are suggestions. Common English openings such as “Could you find the recording where I mentioned…” are trimmed when a subject follows. Use explicit date and speaker filters for constraints. Use a phrase for required consecutive whole words. Search checks titles, current dictations and their current cleaned outputs together. Chinese, Japanese and Thai phrases match by character. Related topics need the optional English model. Read and statistics default to the transcript. Transcription services may omit filler words. Original dictations are available only when retained at transcription time.
 
 ## Reading results
 

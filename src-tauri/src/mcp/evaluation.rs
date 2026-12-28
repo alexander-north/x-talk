@@ -134,6 +134,27 @@ fn evaluate(model: Option<model::Model>) {
         .sum::<u64>();
     println!("model={enabled} unrelated matches={noise}");
     assert!(noise <= if enabled { 2 } else { 0 });
+    // Recall prompts should rank the same evidence as their short topic.
+    let mut first = 0;
+    let mut stable = 0;
+    let mut total = 0;
+    for (i, row) in CASES.iter().enumerate() {
+        let topic = row[2];
+        let short = search(&mut index, json!({"topic": topic}));
+        for question in [
+            format!("Could you find the recording where I mentioned {topic}?"),
+            format!("Remind me what we discussed about {topic}"),
+            format!("Did we ever talk about {topic}?"),
+            format!("Show me the notes on {topic} please"),
+        ] {
+            let response = search(&mut index, json!({"topic": question}));
+            first += usize::from(response["results"][0]["id"] == format!("{i:02}-0"));
+            stable += usize::from(response == short);
+            total += 1;
+        }
+    }
+    println!("model={enabled} recall prompts first={first} identical={stable} n={total}");
+    assert_eq!((first, stable), (total, total));
     for transcript in [false, true] {
         for (split, range) in [("development", 0..8), ("held-out", 8..12)] {
             let mut first = 0;
